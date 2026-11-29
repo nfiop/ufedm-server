@@ -15,7 +15,7 @@ ExternalProject_Add(inih_external
     BUILD_COMMAND ""
     INSTALL_COMMAND ""
 
-    UPDATE_DISCONNECTED TRUE
+    UPDATE_DISCONNECTED FALSE
 )
 
 # ExternalProject downloads at build time, so tell CMake
