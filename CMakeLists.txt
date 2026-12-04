@@ -12,11 +12,15 @@ set(UFEDMD_SRC_DIR ${UFEDMD_EXTERNAL_DIR}/src)
 message(STATUS "C compiler: ${CMAKE_C_COMPILER}")
 message(STATUS "System: ${CMAKE_SYSTEM_NAME}")
 
-set(SOURCES server/main.c
+set(SERVER_SOURCES server/main.c
             server/params.c
             server/hotplug_queue.c
             server/pid_lock.c
+            server/config/ini_parse.c
+            server/config/parser.c
             server/demo/main.c)
+
+set(COMMON_SOURCES common/fixed_list.c common/parse_int.c)
 
 set(EXTERNAL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/libs/os-lock/lock.c)
 
@@ -24,7 +28,10 @@ set(EXTERNAL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/libs/os-lock/lock.c)
 # other Linux libc's)
 set(PLATFORM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/server/linux/main.c)
 
-add_executable(ImNANDConnector ${SOURCES} ${EXTERNAL_SOURCES} ${PLATFORM_SOURCES})
+add_executable(ImNANDConnector ${SERVER_SOURCES}
+                               ${EXTERNAL_SOURCES}
+                               ${PLATFORM_SOURCES}
+                               ${COMMON_SOURCES})
 
 # We don't include jansson or ufedm-dev - these are dependencies of ufedmd
 # and therefore are built as well.
