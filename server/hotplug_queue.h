@@ -60,6 +60,7 @@ typedef struct {
 extern hotplug_queue_t g_hotplug_queue;
 
 void hotplug_queue_init(hotplug_queue_t *q);
+void hotplug_queue_destroy(hotplug_queue_t *q);
 errno_t hotplug_queue_push(hotplug_queue_t *q, hotplug_event_t *queued_event);
 void hotplug_queue_pop_blocking(
     hotplug_queue_t *q, hotplug_event_t *recv_event);

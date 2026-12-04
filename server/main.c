@@ -94,7 +94,7 @@ int main(int argc, char **argv)
 			    strerror(-rc));
 		}
 
-		return EXIT_FAILURE;
+		goto exit;
 	}
 
 	/* Initialize a POSIX-based hotplug queue for delivering hot-plug events
@@ -105,12 +105,18 @@ int main(int argc, char **argv)
 	/* Initialize platform I/O ops vtable and platform-specific structures
 	 */
 	rc = initialize_platform();
-	if (rc != EXIT_SUCCESS)
-		return EXIT_FAILURE;
+	if (rc != EXIT_SUCCESS) {
+		goto free_hotplug_queue;
+	}
 
 	/* TODO: Initialize server with libuv, prepare to defer execution to its
 	 * threads
 	 */
 
-	return 0;
+free_hotplug_queue:
+	hotplug_queue_destroy(&g_hotplug_queue);
+exit:
+	if (rc < 0)
+		return EXIT_FAILURE;
+	return EXIT_SUCCESS;
 }

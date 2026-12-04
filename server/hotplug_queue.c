@@ -16,6 +16,12 @@ void hotplug_queue_init(hotplug_queue_t *q)
 	pthread_cond_init(&q->cond, NULL);
 }
 
+void hotplug_queue_destroy(hotplug_queue_t *q)
+{
+	pthread_cond_destroy(&q->cond);
+	pthread_mutex_destroy(&q->mutex);
+}
+
 errno_t hotplug_queue_push(hotplug_queue_t *q, hotplug_event_t *event)
 {
 	pthread_mutex_lock(&q->mutex);
