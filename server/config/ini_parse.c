@@ -11,6 +11,7 @@
 /* Imported from libufedmd */
 #include "ufedmd-common/macros.h"
 
+#include "server/config/ini_map.h"
 #include "server/config/ini_parse.h"
 
 #include "common/parse_int.h"
@@ -65,89 +66,91 @@ static errno_t parse_ipv6_addr(struct in6_addr *addr, const char *value)
 #define SECTION_KEY_MATCH(__key, __name) (strcmp(__key, __name) == 0)
 
 static errno_t parse_tcp6_section_key(
-    struct server_configuration *config, const char *key, const char *value)
+    struct server_configuration_values *values, const char *key,
+    const char *value)
 {
 	if (SECTION_KEY_MATCH(key, "host")) {
-		return parse_ipv6_addr(&config->tcp6.addr, value);
+		return parse_ipv6_addr(&values->tcp6.addr, value);
 	}
 
 	if (SECTION_KEY_MATCH(key, "port")) {
-		return parse_decimal_u16(value, &config->tcp6.port);
+		return parse_decimal_u16(value, &values->tcp6.port);
 	}
 
 	return -EINVAL;
 }
 
-static errno_t parse_tcp_section_key(
-    struct server_configuration *config, const char *key, const char *value)
+static errno_t parse_tcp_section_key(struct server_configuration_values *values,
+    const char *key, const char *value)
 {
 	if (SECTION_KEY_MATCH(key, "host")) {
-		return parse_ipv4_addr(&config->tcp.addr, value);
+		return parse_ipv4_addr(&values->tcp.addr, value);
 	}
 
 	if (SECTION_KEY_MATCH(key, "port")) {
-		return parse_decimal_u16(value, &config->tcp.port);
+		return parse_decimal_u16(value, &values->tcp.port);
 	}
 
 	return 0;
 }
 
-static errno_t parse_ipc_section_key(
-    struct server_configuration *config, const char *key, const char *value)
+static errno_t parse_ipc_section_key(struct server_configuration_values *values,
+    const char *key, const char *value)
 {
 	if (SECTION_KEY_MATCH(key, "path")) {
-		return copy_ini_value_as_string(&config->ipc.path, value);
+		return copy_ini_value_as_string(&values->ipc.path, value);
 	}
 
 	return -EINVAL;
 }
 
 static errno_t parse_platform_section_key(
-    struct server_configuration *config, const char *key, const char *value)
+    struct server_configuration_values *values, const char *key,
+    const char *value)
 {
 	if (SECTION_KEY_MATCH(key, "nfc_driver_name")) {
 		return copy_ini_value_as_string(
-		    &config->platform.nfc_module_name, value);
+		    &values->platform.nfc_module_name, value);
 	}
 
 	if (SECTION_KEY_MATCH(key, "nfc_chips_nr")) {
-		return parse_uint(value, &config->platform.nfc_chip_nr);
+		return parse_uint(value, &values->platform.nfc_chip_nr);
 	}
 
 	if (SECTION_KEY_MATCH(key, "hotplug_sockets_description")) {
 		return copy_ini_value_as_string(
-		    &config->platform.hotplug_sockets_description_path, value);
+		    &values->platform.hotplug_sockets_description_path, value);
 	}
 
 	return -EINVAL;
 }
 
 static errno_t parse_usb_filter_mode_key(
-    struct server_configuration *config, const char *value)
+    struct server_configuration_values *values, const char *value)
 {
 	if (strcmp(value, "auto") == 0) {
-		config->usb_filter.mode = NAND_USB_DEV_FILTER_MODE_AUTO;
+		values->usb_filter.mode = NAND_USB_DEV_FILTER_MODE_AUTO;
 		return 0;
 	}
 
 	if (strcmp(value, "match") == 0) {
-		config->usb_filter.mode = NAND_USB_DEV_FILTER_MODE_MATCH;
+		values->usb_filter.mode = NAND_USB_DEV_FILTER_MODE_MATCH;
 		return 0;
 	}
 
 	if (strcmp(value, "probe_bind") == 0) {
-		config->usb_filter.mode = NAND_USB_DEV_FILTER_MODE_PROBE_BIND;
+		values->usb_filter.mode = NAND_USB_DEV_FILTER_MODE_PROBE_BIND;
 		return 0;
 	}
 
 	return -EINVAL;
 }
 
-#define TRY_PARSE_USB_FILTER_KEY(__name, __config, __key, __value)             \
+#define TRY_PARSE_USB_FILTER_KEY(__name, __values, __key, __value)             \
 	do {                                                                   \
 		if (SECTION_KEY_MATCH(__key, #__name)) {                       \
 			return parse_usb_filter_##__name##_key(                \
-			    __config, __value);                                \
+			    __values, __value);                                \
 		}                                                              \
 	} while (0)
 
@@ -158,22 +161,24 @@ static errno_t parse_usb_filter_mode_key(
 		}                                                              \
 	} while (0)
 
-static errno_t parse_usb_section_key(
-    struct server_configuration *config, const char *key, const char *value)
+static errno_t parse_usb_section_key(struct server_configuration_values *values,
+    const char *key, const char *value)
 {
-	TRY_PARSE_USB_FILTER_KEY(mode, config, key, value);
+	TRY_PARSE_USB_FILTER_KEY(mode, values, key, value);
 	TRY_PARSE_USB_FILTER_UINT16_KEY(
-	    "pid", &config->usb_filter.pid, key, value);
+	    INI_USB_SECTION__VID_KEY, &values->usb_filter.vid, key, value);
 	TRY_PARSE_USB_FILTER_UINT16_KEY(
-	    "device_version", &config->usb_filter.device_version, key, value);
-	TRY_PARSE_USB_FILTER_UINT16_KEY(
-	    "spec_version", &config->usb_filter.spec_version, key, value);
-	TRY_PARSE_USB_FILTER_UINT16_KEY(
-	    "device_class", &config->usb_filter.device_class, key, value);
-	TRY_PARSE_USB_FILTER_UINT16_KEY(
-	    "device_subclass", &config->usb_filter.device_subclass, key, value);
-	TRY_PARSE_USB_FILTER_UINT16_KEY(
-	    "device_proto", &config->usb_filter.device_proto, key, value);
+	    INI_USB_SECTION__PID_KEY, &values->usb_filter.pid, key, value);
+	TRY_PARSE_USB_FILTER_UINT16_KEY(INI_USB_SECTION__DEVICE_VERSION_KEY,
+	    &values->usb_filter.device_version, key, value);
+	TRY_PARSE_USB_FILTER_UINT16_KEY(INI_USB_SECTION__SPEC_VERSION_KEY,
+	    &values->usb_filter.spec_version, key, value);
+	TRY_PARSE_USB_FILTER_UINT16_KEY(INI_USB_SECTION__DEVICE_CLASS_KEY,
+	    &values->usb_filter.device_class, key, value);
+	TRY_PARSE_USB_FILTER_UINT16_KEY(INI_USB_SECTION__DEVICE_SUBCLASS_KEY,
+	    &values->usb_filter.device_subclass, key, value);
+	TRY_PARSE_USB_FILTER_UINT16_KEY(INI_USB_SECTION__DEVICE_PROTO_KEY,
+	    &values->usb_filter.device_proto, key, value);
 	return -EINVAL;
 }
 
@@ -197,34 +202,35 @@ static errno_t create_nand_id_bytes_list(
 	} while (0)
 
 static errno_t parse_demo_section_key(
-    struct server_configuration *config, const char *key, const char *value)
+    struct server_configuration_values *values, const char *key,
+    const char *value)
 {
 	if (SECTION_KEY_MATCH(key, "file")) {
 		return copy_ini_value_as_string(
-		    &config->demo.backing_file_path, value);
+		    &values->demo.backing_file_path, value);
 	}
 
 	if (SECTION_KEY_MATCH(key, "badblocks")) {
 		return create_bad_block_list(
-		    &config->demo.bad_block_list, value);
+		    &values->demo.bad_block_list, value);
 	}
 
-	if (SECTION_KEY_MATCH(key, "nand_id")) {
+	if (SECTION_KEY_MATCH(key, INI_DEMO_SECTION__ID_BYTES)) {
 		return create_nand_id_bytes_list(
-		    &config->demo.nand_id_bytes, value);
+		    &values->demo.nand_id_bytes, value);
 	}
 
 	TRY_PARSE_DECIMAL_PARAM_KEY("page_data_size",
-	    &config->demo.geometry.page_data_size, key, value);
+	    &values->demo.geometry.page_data_size, key, value);
 
 	TRY_PARSE_DECIMAL_PARAM_KEY(
-	    "page_oob_size", &config->demo.geometry.page_oob_size, key, value);
+	    "page_oob_size", &values->demo.geometry.page_oob_size, key, value);
 
 	TRY_PARSE_DECIMAL_PARAM_KEY("pages_per_block",
-	    &config->demo.geometry.pages_per_block, key, value);
+	    &values->demo.geometry.pages_per_block, key, value);
 
 	TRY_PARSE_DECIMAL_PARAM_KEY(
-	    "blocks_cnt", &config->demo.geometry.blocks_cnt, key, value);
+	    "blocks_cnt", &values->demo.geometry.blocks_cnt, key, value);
 	return -EINVAL;
 }
 
@@ -232,52 +238,56 @@ static errno_t parse_demo_section_key(
 
 struct ini_section {
 	char *name;
-	errno_t (*handle_key)(struct server_configuration *config,
+	errno_t (*handle_key)(struct server_configuration_values *values,
 	    const char *key, const char *value);
+	bool *defined;
 };
 
-static struct ini_section sections[] = {
-    {.name = "server.tcp6", .handle_key = parse_tcp6_section_key},
-    {.name = "server.tcp", .handle_key = parse_tcp_section_key},
-    {.name = "server.ipc", .handle_key = parse_ipc_section_key},
-    {.name = "platform", .handle_key = parse_platform_section_key},
-    {.name = "usb", .handle_key = parse_usb_section_key},
-    {.name = "demo", .handle_key = parse_demo_section_key},
-};
-
-static errno_t dispatch_section_handler(struct server_configuration *config,
+static errno_t dispatch_section_handler(struct ini_section *sections,
+    size_t sections_count, struct server_configuration_values *values,
     const char *section, const char *key, const char *value)
 {
 	size_t handler_idx;
 	struct ini_section *section_handler;
 
-	for (handler_idx = 0;
-	    handler_idx < (sizeof(sections) / sizeof(struct ini_section));
-	    handler_idx++) {
+	for (handler_idx = 0; handler_idx < sections_count; handler_idx++) {
 		section_handler = &sections[handler_idx];
-		if (SECTION_MATCH(section, section_handler->name))
-			return section_handler->handle_key(config, key, value);
+		if (SECTION_MATCH(section, section_handler->name)) {
+			if (section_handler->defined)
+				*section_handler->defined = true;
+			return section_handler->handle_key(values, key, value);
+		}
 	}
 
 	return -EINVAL;
 }
 
-static errno_t find_already_set_value_or_mark_new(
-    struct hashmap *map, const char *section, const char *key, int lineno)
+errno_t create_combined_name_from_section_and_key(
+    char *buf, size_t max_len, const char *section, const char *key)
 {
 	errno_t res;
-	void *hashmap_ret;
+	res = snprintf(buf, max_len, "%s %s", section, key);
+	if (res < 0)
+		return -EINVAL;
+	if ((size_t)res >= max_len) {
+		return -E2BIG;
+	}
+
+	return 0;
+}
+
+errno_t ini_locators_map_has_section_key(
+    struct hashmap *map, const char *section, const char *key, bool *exists)
+{
+	errno_t rc;
 	ini_key_locator_t val;
 	ini_key_locator_t *found;
 	char combined_name_buf[MAX_NAME_LEN];
 
-	res = snprintf(combined_name_buf, sizeof(combined_name_buf), "%s %s",
-	    section, key);
-	if (res < 0)
-		return -EINVAL;
-	if ((size_t)res >= sizeof(combined_name_buf)) {
-		return -E2BIG;
-	}
+	rc = create_combined_name_from_section_and_key(
+	    combined_name_buf, sizeof(combined_name_buf), section, key);
+	if (rc < 0)
+		return rc;
 
 	/* Just set combined_name so we can compare, no need to set
 	 * other fields.
@@ -285,7 +295,35 @@ static errno_t find_already_set_value_or_mark_new(
 	val.combined_name = combined_name_buf;
 	found = (ini_key_locator_t *)hashmap_get(map, &val);
 	if (found) {
-		res = -EEXIST;
+		*exists = true;
+		return 0;
+	}
+
+	*exists = false;
+	return 0;
+}
+
+static errno_t find_already_set_value_or_mark_new(
+    struct hashmap *map, const char *section, const char *key, int lineno)
+{
+	errno_t rc;
+	void *hashmap_ret;
+	ini_key_locator_t val;
+	ini_key_locator_t *found;
+	char combined_name_buf[MAX_NAME_LEN];
+
+	rc = create_combined_name_from_section_and_key(
+	    combined_name_buf, sizeof(combined_name_buf), section, key);
+	if (rc < 0)
+		goto exit;
+
+	/* Just set combined_name so we can compare, no need to set
+	 * other fields.
+	 */
+	val.combined_name = combined_name_buf;
+	found = (ini_key_locator_t *)hashmap_get(map, &val);
+	if (found) {
+		rc = -EEXIST;
 		goto exit;
 	}
 
@@ -294,7 +332,7 @@ static errno_t find_already_set_value_or_mark_new(
 	 */
 	val.combined_name = strdup(combined_name_buf);
 	if (!val.combined_name) {
-		res = -ENOMEM;
+		rc = -ENOMEM;
 		goto exit;
 	}
 
@@ -302,20 +340,20 @@ static errno_t find_already_set_value_or_mark_new(
 
 	hashmap_ret = (void *)hashmap_set(map, &val);
 	if (!hashmap_ret && hashmap_oom(map)) {
-		res = -ENOMEM;
+		rc = -ENOMEM;
 	} else if (hashmap_ret) {
 		/* Strange, we checked this a moment ago... fail anyway
 		 * gracefully.
 		 */
-		res = -EEXIST;
+		rc = -EEXIST;
 	}
 
-	if (res == 0)
+	if (rc == 0)
 		return 0;
 
 	free(val.combined_name);
 exit:
-	return res;
+	return rc;
 }
 
 static int ini_key_value_handler(void *udata, const char *section,
@@ -323,14 +361,39 @@ static int ini_key_value_handler(void *udata, const char *section,
 {
 	errno_t rc;
 	struct ini_context *context = udata;
-	struct server_configuration *config = context->config;
+	struct server_configuration_values *values = context->values;
 	struct hashmap *map = context->already_set_values_map;
+
+	struct ini_section sections[] = {
+	    {.name = INI_TCP6_SECTION_NAME,
+		.handle_key = parse_tcp6_section_key,
+		.defined = &context->has_tcp6_section},
+	    {.name = INI_TCP_SECTION_NAME,
+		.handle_key = parse_tcp_section_key,
+		.defined = &context->has_tcp_section},
+	    {.name = INI_SERVER_IPC_SECTION_NAME,
+		.handle_key = parse_ipc_section_key,
+		.defined = &context->has_ipc_section},
+	    {.name = INI_PLATFORM_SECTION_NAME,
+		.handle_key = parse_platform_section_key,
+		.defined = &context->has_platform_section},
+	    {.name = INI_USB_SECTION_NAME,
+		.handle_key = parse_usb_section_key,
+		.defined = &context->has_usb_section},
+	    {.name = INI_DEMO_SECTION_NAME,
+		.handle_key = parse_demo_section_key,
+		.defined = &context->has_demo_section},
+	};
 
 	rc = find_already_set_value_or_mark_new(map, section, key, lineno);
 	if (rc < 0)
 		goto exit;
 
-	rc = dispatch_section_handler(config, section, key, value);
+	rc = dispatch_section_handler(sections,
+	    sizeof(sections) / sizeof(struct ini_section), values, section, key,
+	    value);
+	if (rc < 0)
+		goto exit;
 
 exit:
 	if (rc < 0) {

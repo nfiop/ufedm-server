@@ -12,12 +12,7 @@
 
 struct options {
 	const char *config;
-	const char *address;
-	uint16_t port;
 	unsigned int verbose;
-	bool non_detachable_sockets;
-	bool demo;
-	bool ipv6;
 };
 
 extern struct options g_opts;

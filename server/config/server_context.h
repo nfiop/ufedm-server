@@ -80,13 +80,47 @@ struct demo_device_config {
 	struct nand_geometry geometry;
 };
 
-struct server_configuration {
+enum server_platform_mode {
+	/* Demo mode, only demo device is created */
+	SERVER_PLATFORM_MODE_DEMO,
+
+	/* For Windows, Linux or other OS "native" operation */
+	SERVER_PLATFORM_MODE_NATIVE,
+};
+
+enum demo_nand_geometry_mode {
+	DEMO_NAND_GEOMETRY_MODE_BY_ID,
+	DEMO_NAND_GEOMETRY_MODE_BY_SIZE_PARAMETERS,
+};
+
+struct server_configuration_values {
 	struct tcp6_transport tcp6;
 	struct tcp_transport tcp;
 	struct unix_socket ipc;
 	struct platform_description platform;
 	struct nand_usb_dev_filter usb_filter;
 	struct demo_device_config demo;
+};
+
+/* This structure is being created after the INI file is parsed, but now
+ * we actually give the parsed configuration an actual meaning (and
+ * validating no conflicting entries exist).
+ */
+struct server_context {
+	/* This enum field is actually a boolean "mutex" - we either work in
+	 * demo mode, or native mode, but not both at the same time.
+	 */
+	enum server_platform_mode platform_mode;
+
+	bool has_tcp6_transport;
+	bool has_tcp_transport;
+	bool has_unix_transport;
+
+	/* Only valid if we are in demo mode */
+	enum demo_nand_geometry_mode demo_geometry_mode;
+
+	struct server_configuration_values values;
+	struct hashmap *locators_map;
 };
 
 #endif

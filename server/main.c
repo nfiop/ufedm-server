@@ -23,6 +23,7 @@
 #include "common/logger.h"
 #include "common/prog_opts.h"
 #include "common/types.h"
+#include "server/config/parser.h"
 #include "server/hotplug_queue.h"
 #include "server/pid_lock.h"
 
@@ -30,16 +31,15 @@ extern errno_t platform_main(struct platform *, struct options *opts);
 extern errno_t demo_platform_main(struct platform *, struct options *opts);
 extern errno_t parse_args(int argc, char **argv, bool *should_exit);
 
+static struct server_context s_context;
+
 hotplug_queue_t g_hotplug_queue;
 struct platform g_platform;
 
-struct options g_opts = {.config = NULL,
-    .address = "0.0.0.0",
-    .port = 8080,
+struct options g_opts = {
+    .config = NULL,
     .verbose = 0,
-    .non_detachable_sockets = false,
-    .demo = false,
-    .ipv6 = false};
+};
 
 static int initialize_platform()
 {
@@ -49,12 +49,12 @@ static int initialize_platform()
 	 * The options is merely to bypass the need for a configuration file
 	 * altogether.
 	 */
-	if (!g_opts.demo) {
+	if (s_context.platform_mode != SERVER_PLATFORM_MODE_DEMO) {
 		rc = platform_main(&g_platform, &g_opts);
 	} else {
 #if defined(__linux__)
 		LOG_INFO("info: using demo mode, consider using nandsim for "
-			 "MTD integration\n");
+			 "MTD integration with other non-emulated devices.\n");
 #endif
 		rc = demo_platform_main(&g_platform, &g_opts);
 	}
@@ -102,6 +102,16 @@ int main(int argc, char **argv)
 	 */
 	hotplug_queue_init(&g_hotplug_queue);
 
+	rc = create_config_locators_map(&s_context.locators_map);
+	if (rc < 0) {
+		goto free_hotplug_queue;
+	}
+
+	rc = parse_config_file(g_opts.config, &s_context);
+	if (rc < 0) {
+		goto free_locators_map;
+	}
+
 	/* Initialize platform I/O ops vtable and platform-specific structures
 	 */
 	rc = initialize_platform();
@@ -113,6 +123,8 @@ int main(int argc, char **argv)
 	 * threads
 	 */
 
+free_locators_map:
+	hashmap_free(s_context.locators_map);
 free_hotplug_queue:
 	hotplug_queue_destroy(&g_hotplug_queue);
 exit:
