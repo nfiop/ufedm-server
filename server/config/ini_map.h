@@ -8,6 +8,8 @@
 
 #include <stddef.h>
 
+#include "ufedmd-common/hashmap.h"
+
 #include "common/errno.h"
 
 #define INI_TCP6_SECTION_NAME "server.tcp6"
