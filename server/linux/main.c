@@ -15,6 +15,8 @@
 #include "common/prog_opts.h"
 #include "common/types.h"
 
+#include "server/config/server_context.h"
+
 #include "ufedmd-common/macros.h"
 
 errno_t is_module_loaded(const char *module_name)
@@ -81,12 +83,13 @@ static errno_t check_ufedm_inserted_in_static_mode()
 	return 0;
 }
 
-errno_t linux_platform_main(struct platform *platform, struct options *opts)
+errno_t linux_platform_main(
+    struct platform *platform, const struct server_context *context)
 {
 	bool static_mode;
 	errno_t rc;
 
-	UNUSED(opts);
+	UNUSED(context);
 	UNUSED(platform);
 	UNUSED(static_mode);
 

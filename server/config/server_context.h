@@ -89,6 +89,7 @@ enum server_platform_mode {
 };
 
 enum demo_nand_geometry_mode {
+	DEMO_NAND_GEOMETRY_MODE_DEFAULT,
 	DEMO_NAND_GEOMETRY_MODE_BY_ID,
 	DEMO_NAND_GEOMETRY_MODE_BY_SIZE_PARAMETERS,
 };

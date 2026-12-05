@@ -171,10 +171,8 @@ static errno_t validate_non_conflicting_values_in_demo_section(
 		return 0;
 
 	if (!has_id_bytes_detail && !has_any_specific_geometry_detail) {
-		LOG_ERROR("%s: Demo NAND device must be set with NAND ID bytes "
-			  "OR geometry details\n",
-		    parsing_context->path);
-		return -EINVAL;
+		context->demo_geometry_mode = DEMO_NAND_GEOMETRY_MODE_DEFAULT;
+		return 0;
 	}
 
 	if (has_any_specific_geometry_detail) {
@@ -283,6 +281,7 @@ errno_t parse_config_file(const char *path, struct server_context *context)
 	/* Set everything to be "default" */
 	memset(&parsing_context, 0, sizeof(parsing_context));
 
+	context->demo_geometry_mode = DEMO_NAND_GEOMETRY_MODE_DEFAULT;
 	set_default_configuration_values(&context->values);
 
 	parsing_context.values = &context->values;

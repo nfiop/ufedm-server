@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Liav A
  */
 
+#include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,9 +12,12 @@
 #include <unistd.h>
 
 #include "common/errno.h"
+#include "common/file.h"
 #include "common/logger.h"
 #include "common/prog_opts.h"
 #include "common/types.h"
+
+#include "server/config/server_context.h"
 
 #include "ufedmd-common/ints.h"
 #include "ufedmd-common/macros.h"
@@ -46,6 +50,7 @@ struct emulated_nand_device {
 
 	/* Buffer for data+OOB for all pages*/
 	uint8_t *buffer;
+	int backing_fd;
 
 	/* With OOB included */
 	size_t buf_total_size;
@@ -58,7 +63,7 @@ static struct emulated_nand_device *s_dev;
 
 static errno_t create_demo_nand_device(char *name, char *vendor_name,
     size_t page_data_size, size_t page_oob_size, size_t pages_per_block,
-    size_t blocks_per_chip)
+    size_t blocks_per_chip, const char *backing_file_path)
 {
 	errno_t rc;
 
@@ -94,11 +99,18 @@ static errno_t create_demo_nand_device(char *name, char *vendor_name,
 
 	s_dev->buf_total_size = (page_data_size + page_oob_size) *
 				pages_per_block * blocks_per_chip;
-	s_dev->buffer = malloc(s_dev->buf_total_size);
-	if (s_dev->buffer == NULL) {
-		rc = -ENOMEM;
-		goto free_vendor_name;
+	if (!backing_file_path) {
+		s_dev->buffer = malloc(s_dev->buf_total_size);
+		if (s_dev->buffer == NULL) {
+			rc = -ENOMEM;
+		}
+	} else {
+		rc = open_memory_backing_file(backing_file_path,
+		    &s_dev->backing_fd, &s_dev->buffer, s_dev->buf_total_size);
 	}
+
+	if (rc < 0)
+		goto free_vendor_name;
 
 	s_dev->eraseblocks_count = blocks_per_chip;
 	s_dev->blocks =
@@ -127,7 +139,7 @@ exit:
 	return rc;
 }
 
-static errno_t create_default_demo_nand_device()
+static errno_t create_default_demo_nand_device(const char *backing_file_path)
 {
 	/* We create a default NAND flash demo device based on this parameters;
 	 * which are sane enough to have - Vendor	Part
@@ -140,21 +152,55 @@ static errno_t create_default_demo_nand_device()
 	 */
 	return create_demo_nand_device("MT29F1G08ABBDA", "Micron",
 	    DEFAULT_NAND_PAGE_DATA_SIZE, DEFAULT_NAND_PAGE_OOB_SIZE,
-	    DEFAULT_NAND_PAGES_PER_BLOCK, DEFAULT_NAND_BLOCKS_PER_CHIP);
+	    DEFAULT_NAND_PAGES_PER_BLOCK, DEFAULT_NAND_BLOCKS_PER_CHIP,
+	    backing_file_path);
 }
 
-errno_t demo_platform_main(struct platform *platform, struct options *opts)
+errno_t create_demo_nand_device_by_id(
+    const fixed_length_uint8_list_t *nand_id_bytes, const char *path)
+{
+	UNUSED(nand_id_bytes);
+	UNUSED(path);
+
+	// TODO: Implement this feature.
+	return -EOPNOTSUPP;
+}
+
+errno_t demo_platform_main(
+    struct platform *platform, const struct server_context *context)
 {
 	errno_t rc;
-	UNUSED(opts);
+	const struct demo_device_config *demo_config = &context->values.demo;
+	const struct nand_geometry *geometry = &demo_config->geometry;
+	const char *backing_file_path = demo_config->backing_file_path;
+
 	UNUSED(platform);
 
-	// TODO: Add option to specify a "non-default" NAND geometry
-	// TODO: Add option to specify a NAND flash ID to get a specific
-	// geometry
-	// TODO: Add option to specify a file as the backing storage (via mmap)
-	// TODO: Add option to specify a set of marked bad blocks
-	// rc = platform_base_init(platform, "demo", )
-	rc = create_default_demo_nand_device();
+	assert(context->platform_mode == SERVER_PLATFORM_MODE_DEMO);
+
+	if (context->demo_geometry_mode == DEMO_NAND_GEOMETRY_MODE_DEFAULT) {
+		rc = create_default_demo_nand_device(backing_file_path);
+	} else {
+		if (context->demo_geometry_mode ==
+		    DEMO_NAND_GEOMETRY_MODE_BY_SIZE_PARAMETERS) {
+			rc = create_demo_nand_device(
+			    "Emulated NAND demo device", "nfiop",
+			    geometry->page_data_size, geometry->page_oob_size,
+			    geometry->pages_per_block, geometry->blocks_cnt,
+			    backing_file_path);
+		} else {
+			assert(context->demo_geometry_mode ==
+			       DEMO_NAND_GEOMETRY_MODE_BY_ID);
+			rc = create_demo_nand_device_by_id(
+			    &demo_config->nand_id_bytes, backing_file_path);
+		}
+	}
+
+	if (rc < 0)
+		goto exit;
+
+	// TODO: Add something like `rc = platform_base_init(platform, "demo",
+	// ...)`
+exit:
 	return rc;
 }

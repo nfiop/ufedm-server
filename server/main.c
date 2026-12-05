@@ -27,8 +27,10 @@
 #include "server/hotplug_queue.h"
 #include "server/pid_lock.h"
 
-extern errno_t platform_main(struct platform *, struct options *opts);
-extern errno_t demo_platform_main(struct platform *, struct options *opts);
+extern errno_t platform_main(
+    struct platform *, const struct server_context *context);
+extern errno_t demo_platform_main(
+    struct platform *, const struct server_context *context);
 extern errno_t parse_args(int argc, char **argv, bool *should_exit);
 
 static struct server_context s_context;
@@ -50,13 +52,13 @@ static int initialize_platform()
 	 * altogether.
 	 */
 	if (s_context.platform_mode != SERVER_PLATFORM_MODE_DEMO) {
-		rc = platform_main(&g_platform, &g_opts);
+		rc = platform_main(&g_platform, &s_context);
 	} else {
 #if defined(__linux__)
 		LOG_INFO("info: using demo mode, consider using nandsim for "
 			 "MTD integration with other non-emulated devices.\n");
 #endif
-		rc = demo_platform_main(&g_platform, &g_opts);
+		rc = demo_platform_main(&g_platform, &s_context);
 	}
 
 	return rc;
@@ -116,7 +118,7 @@ int main(int argc, char **argv)
 	 */
 	rc = initialize_platform();
 	if (rc != EXIT_SUCCESS) {
-		goto free_hotplug_queue;
+		goto free_locators_map;
 	}
 
 	/* TODO: Initialize server with libuv, prepare to defer execution to its
