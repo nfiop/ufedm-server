@@ -47,10 +47,6 @@ static int initialize_platform()
 {
 	int rc;
 
-	/* NOTE: A configuration can still include demo NAND devices.
-	 * The options is merely to bypass the need for a configuration file
-	 * altogether.
-	 */
 	if (s_context.platform_mode != SERVER_PLATFORM_MODE_DEMO) {
 		rc = platform_main(&g_platform, &s_context);
 	} else {
