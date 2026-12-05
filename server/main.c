@@ -14,7 +14,7 @@
 #elif defined(__APPLE__) && defined(__MACH__)
 #error "MacOS is not supported currently"
 #elif defined(__linux__)
-#define platform_main linux_platform_main
+#define non_demo_main linux_platform_main
 #else
 #error "Not a supported OS"
 #endif
@@ -23,20 +23,19 @@
 #include "common/logger.h"
 #include "common/prog_opts.h"
 #include "common/types.h"
+
+#include "server/platform.h"
 #include "server/config/parser.h"
 #include "server/hotplug_queue.h"
 #include "server/pid_lock.h"
 
-extern errno_t platform_main(
-    struct platform *, const struct server_context *context);
-extern errno_t demo_platform_main(
-    struct platform *, const struct server_context *context);
+extern errno_t non_demo_main(const struct server_context *context);
+extern errno_t demo_main(const struct server_context *context);
 extern errno_t parse_args(int argc, char **argv, bool *should_exit);
 
 static struct server_context s_context;
-
-hotplug_queue_t g_hotplug_queue;
 struct platform g_platform;
+hotplug_queue_t g_hotplug_queue;
 
 struct options g_opts = {
     .config = NULL,
@@ -48,13 +47,13 @@ static int initialize_platform()
 	int rc;
 
 	if (s_context.platform_mode != SERVER_PLATFORM_MODE_DEMO) {
-		rc = platform_main(&g_platform, &s_context);
+		rc = non_demo_main(&s_context);
 	} else {
 #if defined(__linux__)
 		LOG_INFO("info: using demo mode, consider using nandsim for "
 			 "MTD integration with other non-emulated devices.\n");
 #endif
-		rc = demo_platform_main(&g_platform, &s_context);
+		rc = demo_main(&s_context);
 	}
 
 	return rc;

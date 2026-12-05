@@ -16,6 +16,7 @@
 #include "common/types.h"
 
 #include "server/config/server_context.h"
+#include "server/platform.h"
 
 #include "ufedmd-common/macros.h"
 
@@ -83,14 +84,12 @@ static errno_t check_ufedm_inserted_in_static_mode()
 	return 0;
 }
 
-errno_t linux_platform_main(
-    struct platform *platform, const struct server_context *context)
+errno_t linux_platform_main(const struct server_context *context)
 {
 	bool static_mode;
 	errno_t rc;
 
 	UNUSED(context);
-	UNUSED(platform);
 	UNUSED(static_mode);
 
 	/* Check that ufedm is inserted already */

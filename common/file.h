@@ -34,4 +34,12 @@ static inline errno_t open_memory_backing_file(
 	return 0;
 }
 
+static inline void close_memory_backing_file(
+    int fd, uint8_t *bufp, size_t buf_len)
+{
+	munmap(bufp, buf_len);
+
+	close(fd);
+}
+
 #endif

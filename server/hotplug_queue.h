@@ -43,8 +43,8 @@ typedef struct {
 	 * interfaces (relevant to Linux), hence the new_usb_dev field.
 	 */
 	union {
-		struct nand_device_adapter_slot *slot;
-		struct nand_device_adapter *adapter;
+		struct nand_bus_slot *slot;
+		struct nand_bus *adapter;
 		usb_device_id_t new_usb_dev;
 	} obj;
 } hotplug_event_t;
