@@ -43,10 +43,10 @@ struct emulated_nand_device_priv {
 };
 
 static io_cmd_rc_t demo_write_page(struct nand_device *device,
-    size_t erase_block_idx, size_t page_idx, const uint8_t *buf, size_t len)
+    size_t eraseblock_idx, size_t page_idx, const uint8_t *buf, size_t len)
 {
 	UNUSED(device);
-	UNUSED(erase_block_idx);
+	UNUSED(eraseblock_idx);
 	UNUSED(page_idx);
 	UNUSED(buf);
 	UNUSED(len);
@@ -55,10 +55,10 @@ static io_cmd_rc_t demo_write_page(struct nand_device *device,
 }
 
 static io_cmd_rc_t demo_read_page(struct nand_device *device,
-    size_t erase_block_idx, size_t page_idx, uint8_t *buf, size_t len)
+    size_t eraseblock_idx, size_t page_idx, uint8_t *buf, size_t len)
 {
 	UNUSED(device);
-	UNUSED(erase_block_idx);
+	UNUSED(eraseblock_idx);
 	UNUSED(page_idx);
 	UNUSED(buf);
 	UNUSED(len);
@@ -67,10 +67,10 @@ static io_cmd_rc_t demo_read_page(struct nand_device *device,
 }
 
 static io_cmd_rc_t demo_erase_block(
-    struct nand_device *device, size_t erase_block_idx)
+    struct nand_device *device, size_t eraseblock_idx)
 {
 	UNUSED(device);
-	UNUSED(erase_block_idx);
+	UNUSED(eraseblock_idx);
 
 	return IO_CMD_RC_DEVICE_UNAVAILABLE;
 }

@@ -187,13 +187,13 @@ typedef enum {
 /* Strictly used as a vtable for server handling of commands */
 struct platform_io_ops {
 	io_cmd_rc_t (*write_page)(struct nand_device *device,
-	    size_t erase_block_idx, size_t page_idx, const uint8_t *buf,
+	    size_t eraseblock_idx, size_t page_idx, const uint8_t *buf,
 	    size_t len);
 	io_cmd_rc_t (*read_page)(struct nand_device *device,
-	    size_t erase_block_idx, size_t page_idx, uint8_t *buf,
+	    size_t eraseblock_idx, size_t page_idx, uint8_t *buf,
 	    size_t maxlen);
 	io_cmd_rc_t (*erase_block)(
-	    struct nand_device *device, size_t erase_block_idx);
+	    struct nand_device *device, size_t eraseblock_idx);
 	io_cmd_rc_t (*erase_all_blocks)(struct nand_device *device);
 
 	io_cmd_rc_t (*load_mtd_configuration)(
