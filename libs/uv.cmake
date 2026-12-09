@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 include(FetchContent)
 
 set(LIBUV_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(LIBUV_BUILD_STATIC ON CACHE BOOL "" FORCE)
 set(LIBUV_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
 # Don't re-download libuv everytime.

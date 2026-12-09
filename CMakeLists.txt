@@ -37,7 +37,7 @@ add_executable(ImNANDConnector ${SERVER_SOURCES}
 
 # We don't include jansson or ufedm-dev - these are dependencies of ufedmd
 # and therefore are built as well.
-add_dependencies(ImNANDConnector ufedmd inih)
+add_dependencies(ImNANDConnector ufedmd inih uv_a)
 
 target_compile_options(ImNANDConnector PRIVATE -Wall -Wextra -Werror)
 
