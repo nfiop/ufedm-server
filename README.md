@@ -135,8 +135,12 @@ For more information about the overall project, its operating modes, and its arc
 
 ## **License**
 
-This project is distributed under the licensing terms of ImNAND.
+This project is licensed under the GNU General Public License v2.0 only (GPL-2.0-only). 
 
 See the repository's LICENSE file for details.
 
+This project may include third-party code snippets, libraries, or other
+components distributed under licenses different from GPL-2.0-only.
 
+Please review the respective licenses and licensing conditions of these
+third-party components before using, modifying, or redistributing them.
