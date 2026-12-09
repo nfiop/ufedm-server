@@ -19,6 +19,7 @@ set(SERVER_SOURCES server/main.c
             server/pid_lock.c
             server/config/ini_parse.c
             server/config/parser.c
+            server/demo/backing.c
             server/demo/main.c)
 
 set(COMMON_SOURCES common/fixed_list.c common/parse_int.c)

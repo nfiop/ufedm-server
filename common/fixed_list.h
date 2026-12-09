@@ -19,6 +19,9 @@
 FIXED_LENGTH_TYPED_LIST(uint8);
 FIXED_LENGTH_TYPED_LIST(uint32);
 
+// A valid list is a non-empty list
+#define FIXED_LIST_IS_VALID(__listp) (__listp->vals_arr != NULL)
+
 size_t calculate_string_parts_by_delimiter(const char *value, char delimiter);
 
 errno_t create_fixed_uint32_list(fixed_length_uint32_list_t *list,

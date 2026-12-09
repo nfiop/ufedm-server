@@ -7,6 +7,7 @@
 #define SERVER__PLATFORM_BASE_H
 
 #include "common/errno.h"
+#include "common/nand.h"
 #include "common/types.h"
 
 /* Used in struct platform */
@@ -243,6 +244,9 @@ typedef struct {
 	idx_t bus_num;
 } nand_bus_locator_t;
 
+errno_t verify_nand_device_geometry(
+    const struct nand_device_geometry *geometry);
+
 errno_t nand_bus_attach_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id,
     const struct nand_device_descriptor *new_device, void *priv,
@@ -255,8 +259,8 @@ void platform_detach_nand_bus(
     struct platform *platform, const nand_bus_locator_t *locator);
 
 errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
-    char *chip_name, char *vendor_name, size_t eraseblocks_count,
-    size_t page_data_size, size_t page_oob_size, size_t pages_per_block,
+    char *chip_name, char *vendor_name,
+    const struct nand_device_geometry *geometry,
     nand_device_intf_bus_type_t bus_type,
     nand_device_parallel_spec_type_t parallel_spec_type);
 

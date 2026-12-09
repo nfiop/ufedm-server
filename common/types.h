@@ -12,4 +12,7 @@
 /* Used for Indexed objects, without worrying about overflow */
 typedef uint64_t idx_t;
 
+/* A fixed-size replacement for size_t for parse_int.h functions */
+typedef unsigned int size_param_t;
+
 #endif

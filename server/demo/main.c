@@ -18,6 +18,7 @@
 #include "common/types.h"
 
 #include "server/config/server_context.h"
+#include "server/demo/backing.h"
 #include "server/platform.h"
 
 #include "ufedmd-common/ints.h"
@@ -28,19 +29,6 @@
 #define DEFAULT_NAND_PAGES_PER_BLOCK 64
 #define DEFAULT_NAND_BLOCKS_PER_CHIP 1024
 
-struct eraseblock_metadata {
-	bool erased;
-	bool bad;
-};
-
-struct emulated_nand_device_priv {
-	struct eraseblock_metadata *blocks;
-
-	/* Buffer for data+OOB for all pages*/
-	uint8_t *buffer;
-	size_t buf_total_size;
-	int backing_fd;
-};
 
 static io_cmd_rc_t demo_write_page(struct nand_device *device,
     size_t eraseblock_idx, size_t page_idx, const uint8_t *buf, size_t len)
@@ -92,67 +80,28 @@ static struct platform_io_ops demo_ops = {
     .unload_mtd_configuration = NULL,
 };
 
-static void destroy_demo_nand_device_private_data(void *priv)
+void destroy_demo_nand_device_private_data(void *priv)
 {
-	struct emulated_nand_device_priv *data = priv;
-
-	if (data->backing_fd != -1)
-		close_memory_backing_file(
-		    data->backing_fd, data->buffer, data->buf_total_size);
-	else
-		free(data->buffer);
-
-	free(data->blocks);
-}
-
-static errno_t create_demo_nand_device_private_data(
-    struct emulated_nand_device_priv *priv, size_t blocks_per_chip,
-    size_t total_size, const char *backing_file_path)
-{
-	errno_t rc;
-
-	priv->blocks =
-	    calloc(blocks_per_chip, sizeof(struct eraseblock_metadata));
-	if (priv->blocks == NULL) {
-		rc = -ENOMEM;
-		goto exit;
-	}
-
-	if (!backing_file_path) {
-		priv->backing_fd = -1;
-		priv->buffer = malloc(total_size);
-		if (priv->buffer == NULL) {
-			rc = -ENOMEM;
-		}
+	struct emulated_nand_device_backing *backing = priv;
+	if (backing->backing_fd != -1) {
+		demo_backing_file_close(backing);
 	} else {
-		rc = open_memory_backing_file(backing_file_path,
-		    &priv->backing_fd, &priv->buffer, total_size);
+		demo_backing_heap_close(backing);
 	}
-
-	if (rc < 0)
-		goto destroy_eraseblocks;
-
-	priv->buf_total_size = total_size;
-	return 0;
-destroy_eraseblocks:
-	free(priv->blocks);
-exit:
-	return rc;
 }
 
 static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
-    char *vendor_name, size_t page_data_size, size_t page_oob_size,
-    size_t pages_per_block, size_t blocks_per_chip,
-    const char *backing_file_path)
+    char *vendor_name, const struct nand_device_geometry *geometry,
+    const char *backing_file_path,
+    const fixed_length_uint32_list_t *bad_block_list)
 {
 	errno_t rc;
 	struct nand_device_descriptor desc;
-	struct emulated_nand_device_priv *priv;
+	struct emulated_nand_device_backing *priv;
 	uint64_t total_eraseblock_size;
-	uint64_t total_size;
+	uint64_t nand_data_oob_total_size;
 
-	rc = nand_device_descriptor_init(&desc, name, vendor_name,
-	    blocks_per_chip, page_data_size, page_oob_size, pages_per_block,
+	rc = nand_device_descriptor_init(&desc, name, vendor_name, geometry,
 	    NAND_DEVICE_INTF_BUS_TYPE_EMULATED,
 	    NAND_DEVICE_PARALLEL_SPEC_TYPE_EMULATED);
 	if (rc < 0)
@@ -165,12 +114,18 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	}
 
 	total_eraseblock_size =
-	    (page_data_size + page_oob_size) * pages_per_block;
-	total_size =
-	    (uint64_t)total_eraseblock_size * (uint64_t)blocks_per_chip;
+	    (geometry->page_data_size + geometry->page_oob_size) *
+	    geometry->pages_per_block;
+	nand_data_oob_total_size =
+	    (uint64_t)total_eraseblock_size * (uint64_t)geometry->blocks_cnt;
 
-	rc = create_demo_nand_device_private_data(
-	    priv, blocks_per_chip, total_size, backing_file_path);
+	if (backing_file_path) {
+		rc = demo_backing_file_open(backing_file_path, priv, geometry,
+		    nand_data_oob_total_size, bad_block_list);
+	} else {
+		rc = demo_backing_heap_open(priv, geometry->blocks_cnt,
+		    nand_data_oob_total_size, bad_block_list);
+	}
 	if (rc < 0)
 		goto free_priv;
 
@@ -201,18 +156,25 @@ static errno_t create_default_demo_nand_device(
 	 * (PAGE_SIZE + OOB_SIZE_PER_PAGE) * PAGES_PER_BLOCK * BLOCKS_PER_IC
 	 *
 	 */
+	struct nand_device_geometry default_geometry = {
+	    .page_data_size = DEFAULT_NAND_PAGE_DATA_SIZE,
+	    .page_oob_size = DEFAULT_NAND_PAGE_OOB_SIZE,
+	    .pages_per_block = DEFAULT_NAND_PAGES_PER_BLOCK,
+	    .blocks_cnt = DEFAULT_NAND_BLOCKS_PER_CHIP,
+	};
 	return create_demo_nand_device(locator, "MT29F1G08ABBDA", "Micron",
-	    DEFAULT_NAND_PAGE_DATA_SIZE, DEFAULT_NAND_PAGE_OOB_SIZE,
-	    DEFAULT_NAND_PAGES_PER_BLOCK, DEFAULT_NAND_BLOCKS_PER_CHIP,
-	    backing_file_path);
+	    &default_geometry, backing_file_path, NULL);
 }
 
 errno_t create_demo_nand_device_by_id(nand_bus_locator_t *locator,
-    const fixed_length_uint8_list_t *nand_id_bytes, const char *path)
+    const fixed_length_uint8_list_t *nand_id_bytes,
+    const char *backing_file_path,
+    const fixed_length_uint32_list_t *bad_block_list)
 {
 	UNUSED(locator);
 	UNUSED(nand_id_bytes);
-	UNUSED(path);
+	UNUSED(backing_file_path);
+	UNUSED(bad_block_list);
 
 	// TODO: Implement this feature.
 	return -EOPNOTSUPP;
@@ -225,8 +187,8 @@ errno_t demo_main(const struct server_context *context)
 {
 	errno_t rc;
 	const char *backing_file_path;
-	const struct nand_geometry *geometry;
 	const struct demo_device_config *demo_config;
+	const fixed_length_uint32_list_t *bad_block_list;
 
 	rc = GLOBAL_PLATFORM_BASE_INIT("demo", &demo_ops);
 	if (rc < 0)
@@ -238,8 +200,10 @@ errno_t demo_main(const struct server_context *context)
 		goto destroy_platform;
 
 	demo_config = &context->values.demo;
-	geometry = &demo_config->geometry;
 	backing_file_path = demo_config->backing_file_path;
+	bad_block_list = &demo_config->bad_block_list;
+	if (!FIXED_LIST_IS_VALID(bad_block_list))
+		bad_block_list = NULL;
 
 	assert(context->platform_mode == SERVER_PLATFORM_MODE_DEMO);
 
@@ -251,14 +215,14 @@ errno_t demo_main(const struct server_context *context)
 		    DEMO_NAND_GEOMETRY_MODE_BY_SIZE_PARAMETERS) {
 			rc = create_demo_nand_device(&demo_bus_locator,
 			    "Emulated NAND demo device", "nfiop",
-			    geometry->page_data_size, geometry->page_oob_size,
-			    geometry->pages_per_block, geometry->blocks_cnt,
-			    backing_file_path);
+			    &demo_config->geometry, backing_file_path,
+			    bad_block_list);
 		} else {
 			assert(context->demo_geometry_mode ==
 			       DEMO_NAND_GEOMETRY_MODE_BY_ID);
 			rc = create_demo_nand_device_by_id(&demo_bus_locator,
-			    &demo_config->nand_id_bytes, backing_file_path);
+			    &demo_config->nand_id_bytes, backing_file_path,
+			    bad_block_list);
 		}
 	}
 

@@ -270,45 +270,60 @@ exit:
 	return rc;
 }
 
-errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
-    char *chip_name, char *vendor_name, size_t eraseblocks_count,
-    size_t page_data_size, size_t page_oob_size, size_t pages_per_block,
-    nand_device_intf_bus_type_t bus_type,
-    nand_device_parallel_spec_type_t parallel_spec_type)
+errno_t verify_nand_device_geometry(const struct nand_device_geometry *geometry)
 {
 	/* This is the only "strict" requirement. Any NAND chip I've seen or
 	 * searched for had either 512 bytes per page (old NAND chips) or a
 	 * multiply of it (2048, 4096, etc).
 	 */
-	if ((page_data_size % 512) != 0)
+	if ((geometry->page_data_size % 512) != 0)
 		return -EINVAL;
 
 	if (multiplication_size_t_would_overflow(
-		pages_per_block, eraseblocks_count))
+		geometry->pages_per_block, geometry->blocks_cnt))
 		return -EINVAL;
 
-	if (addition_size_t_would_overflow(page_data_size, page_oob_size))
-		return -EINVAL;
-
-	if (multiplication_size_t_would_overflow(
-		page_data_size, pages_per_block))
+	if (addition_size_t_would_overflow(
+		geometry->page_data_size, geometry->page_oob_size))
 		return -EINVAL;
 
 	if (multiplication_size_t_would_overflow(
-		page_data_size + page_oob_size, pages_per_block))
+		geometry->page_data_size, geometry->pages_per_block))
 		return -EINVAL;
 
+	if (multiplication_size_t_would_overflow(
+		geometry->page_data_size + geometry->page_oob_size,
+		geometry->pages_per_block))
+		return -EINVAL;
+
+	/* Total NAND size, including OOB */
 	if (multiplication_u64_would_overflow(
-		(page_data_size + page_oob_size) * pages_per_block,
-		eraseblocks_count))
+		(geometry->page_data_size + geometry->page_oob_size) *
+		    geometry->pages_per_block,
+		geometry->blocks_cnt))
 		return -EINVAL;
+	return 0;
+}
+
+errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
+    char *chip_name, char *vendor_name,
+    const struct nand_device_geometry *geometry,
+    nand_device_intf_bus_type_t bus_type,
+    nand_device_parallel_spec_type_t parallel_spec_type)
+{
+	errno_t rc;
+
+	rc = verify_nand_device_geometry(geometry);
+	if (rc < 0)
+		return rc;
 
 	descriptor->chip_name = chip_name;
 	descriptor->vendor_name = vendor_name;
-	descriptor->pages_count = eraseblocks_count * pages_per_block;
-	descriptor->eraseblocks_count = eraseblocks_count;
-	descriptor->page_oob_size = page_oob_size;
-	descriptor->page_data_size = page_data_size;
+	descriptor->pages_count =
+	    geometry->blocks_cnt * geometry->pages_per_block;
+	descriptor->eraseblocks_count = geometry->blocks_cnt;
+	descriptor->page_oob_size = geometry->page_oob_size;
+	descriptor->page_data_size = geometry->page_data_size;
 	descriptor->bus_type = bus_type;
 
 	if (descriptor->bus_type == NAND_DEVICE_INTF_BUS_TYPE_PARALLEL)

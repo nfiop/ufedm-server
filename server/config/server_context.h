@@ -11,9 +11,8 @@
 #include <stdint.h>
 
 #include "common/fixed_list.h"
-
-/* A fixed-size replacement for size_t for parse_int.h functions */
-typedef unsigned int size_param_t;
+#include "common/nand.h"
+#include "common/types.h"
 
 struct tcp6_transport {
 	struct in6_addr addr;
@@ -66,18 +65,11 @@ struct nand_usb_dev_filter {
 	uint16_t device_proto;
 };
 
-struct nand_geometry {
-	size_param_t page_data_size;
-	size_param_t page_oob_size;
-	size_param_t pages_per_block;
-	size_param_t blocks_cnt;
-};
-
 struct demo_device_config {
 	char *backing_file_path;
 	fixed_length_uint32_list_t bad_block_list;
 	fixed_length_uint8_list_t nand_id_bytes;
-	struct nand_geometry geometry;
+	struct nand_device_geometry geometry;
 };
 
 enum server_platform_mode {
