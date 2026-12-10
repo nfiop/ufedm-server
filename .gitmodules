@@ -4,3 +4,6 @@
 [submodule "libs/os-lock"]
 	path = libs/os-lock
 	url = https://github.com/nfiop/os-lock
+[submodule "libs/nghttp2"]
+	path = libs/nghttp2
+	url = https://github.com/nghttp2/nghttp2
