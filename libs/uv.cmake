@@ -13,6 +13,7 @@ FetchContent_Declare(
     libuv
     GIT_REPOSITORY https://github.com/libuv/libuv.git
     GIT_TAG v1.51.0
+    GIT_SHALLOW TRUE
 )
 
 FetchContent_MakeAvailable(libuv)
