@@ -29,6 +29,7 @@
 #include "server/hotplug_queue.h"
 #include "server/pid_lock.h"
 #include "server/platform.h"
+#include "server/server.h"
 
 extern errno_t non_demo_main(const struct server_context *context);
 extern void non_demo_platform_exit(void);
@@ -123,9 +124,11 @@ int main(int argc, char **argv)
 		goto free_locators_map;
 	}
 
-	/* TODO: Initialize server with libuv, prepare to defer execution to its
-	 * threads
-	 */
+	/* The heart of the program. When this exits, we are done. */
+	rc = server_main(&s_context);
+	if (rc < 0) {
+		LOG_ERROR("Unclean server exit: rc=%d", rc);
+	}
 
 	/* De-initialize platform before exiting. */
 	platform_exit();

@@ -18,6 +18,7 @@ set(SERVER_SOURCES server/main.c
             server/platform.c
             server/hotplug_queue.c
             server/pid_lock.c
+            server/server.c
             server/config/ini_parse.c
             server/config/parser.c
             server/demo/backing.c
