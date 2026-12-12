@@ -15,6 +15,6 @@ typedef struct {
 
 int uuid_generate_new_v4(uuid_v4_t *uuid);
 bool uuid_v4_equals(const uuid_v4_t *uuid_a, const uuid_v4_t *uuid_b);
-void uuid_to_string(const uuid_v4_t *uuid, char output[37]);
+void uuid_v4_to_string(const uuid_v4_t *uuid, char output[37]);
 
 #endif
