@@ -22,6 +22,7 @@
 #include "ufedmd-common/macros.h"
 
 #include "config/server_context.h"
+#include "server/signal_handler.h"
 
 #include "common/logger.h"
 
@@ -31,7 +32,6 @@ static uv_loop_t s_loop;
 static uv_async_t s_stop_async;
 static pthread_t s_worker;
 static uv_tcp_t s_server;
-static volatile sig_atomic_t s_exit;
 
 typedef struct client client_t;
 typedef struct request request_t;
@@ -76,13 +76,6 @@ typedef struct {
 	char *result;
 	size_t result_len;
 } job_t;
-
-static void handle_sigint(int sig)
-{
-	UNUSED(sig);
-	LOG_REGULAR("\nCaught Ctrl+C!\n");
-	s_exit = 1;
-}
 
 static void maybe_free_client(client_t *c)
 {
@@ -632,23 +625,19 @@ static int create_server(const struct server_context *context)
 errno_t server_main(const struct server_context *context)
 {
 	errno_t rc;
-	struct sigaction sa = {0};
+	volatile sig_atomic_t exit_flag;
 
-	sa.sa_handler = handle_sigint;
-	sigemptyset(&sa.sa_mask);
-	sa.sa_flags = 0;
-
-	sigaction(SIGINT, &sa, NULL);
+	register_signal_interrupt_handler(&exit_flag);
 
 	rc = create_server(context);
 	if (rc < 0) {
 		return rc;
 	}
 
-	s_exit = 0;
+	exit_flag = 0;
 
 	while (1) {
-		if (s_exit == 1)
+		if (exit_flag == 1)
 			break;
 		sleep(1);
 	}

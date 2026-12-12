@@ -72,14 +72,6 @@ fi
 
 echo "==> Configuring"
 
-# Now is a good time to download the submodules, before doing anything else
-if command -v git >/dev/null 2>&1; then
-    git -C $ROOT_DIR submodule update --init --recursive
-else
-    echo "Git is not installed or not available in PATH."
-    exit 1
-fi
-
 # --------------------------------------------------
 # Native vs Buildroot mode
 # --------------------------------------------------
@@ -156,6 +148,14 @@ else
     # so we don't need to explicitly set them here.
 fi
 
+# Now is a good time to download the submodules, before doing anything else
+echo "Git submodule fetching in progress, please wait!"
+if command -v git >/dev/null 2>&1; then
+    git -C $ROOT_DIR submodule update --init --recursive
+else
+    echo "Git is not installed or not available in PATH."
+    exit 1
+fi
 # Create a copy of jansson so the ufedmd (as a library) can compile as well.
 # We need to do this, because we don't invoke the build script for the ufedmd
 # as a library, so we need to manage its "dependencies".

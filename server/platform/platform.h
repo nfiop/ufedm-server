@@ -11,11 +11,15 @@
 #include "common/types.h"
 #include "common/uuid.h"
 
+#ifdef _WIN32
+#include "server/platform/win32/base_version.h"
+#endif
+
 /* Used in struct platform */
 #include "ufedmd-common/hashmap.h"
 
 /* For loading of MTD configuration, we simply use Jansson directly */
-#include <jansson.h>
+#include "jansson.h"
 
 #include <pthread.h>
 #include <stdbool.h>

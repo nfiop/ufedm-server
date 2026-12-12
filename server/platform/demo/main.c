@@ -12,7 +12,6 @@
 #include <unistd.h>
 
 #include "common/errno.h"
-#include "common/file.h"
 #include "common/logger.h"
 #include "common/prog_opts.h"
 #include "common/types.h"
@@ -23,6 +22,11 @@
 
 #include "ufedmd-common/ints.h"
 #include "ufedmd-common/macros.h"
+
+// FIXME: Support mmap-file functionality on Windows as well
+#ifndef _WIN32
+#include "common/memfile.h"
+#endif
 
 #define DEFAULT_NAND_PAGE_DATA_SIZE 2048
 #define DEFAULT_NAND_PAGE_OOB_SIZE 64
@@ -83,11 +87,17 @@ static struct platform_io_ops demo_ops = {
 void destroy_demo_nand_device_private_data(void *priv)
 {
 	struct emulated_nand_device_backing *backing = priv;
+
+	// FIXME: Support mmap-file functionality on Windows as well
+#ifndef _WIN32
 	if (backing->backing_fd != -1) {
 		demo_backing_file_close(backing);
 	} else {
 		demo_backing_heap_close(backing);
 	}
+#else
+	demo_backing_heap_close(backing);
+#endif
 }
 
 static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
@@ -119,6 +129,8 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	nand_data_oob_total_size =
 	    (uint64_t)total_eraseblock_size * (uint64_t)geometry->blocks_cnt;
 
+// FIXME: Support mmap-file functionality on Windows as well for demo backing
+#ifndef _WIN32
 	if (backing_file_path) {
 		rc = demo_backing_file_open(backing_file_path, priv, geometry,
 		    nand_data_oob_total_size, bad_block_list);
@@ -126,6 +138,16 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 		rc = demo_backing_heap_open(priv, geometry->blocks_cnt,
 		    nand_data_oob_total_size, bad_block_list);
 	}
+#else
+	if (backing_file_path) {
+		LOG_REGULAR(
+		    "Backing file option is ignored on Windows currently");
+	}
+
+	rc = demo_backing_heap_open(priv, geometry->blocks_cnt,
+	    nand_data_oob_total_size, bad_block_list);
+#endif
+
 	if (rc < 0)
 		goto free_priv;
 

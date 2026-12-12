@@ -10,10 +10,10 @@
 
 #if defined(_WIN32)
 
-#include <bcrypt.h>
 #include <windows.h>
 
-// NOTE: MinGW users need -lbcrypt
+/* windows.h needs to be included before bcrypt.h */
+#include <bcrypt.h>
 
 static int __random_bytes(void *buffer, unsigned long size)
 {

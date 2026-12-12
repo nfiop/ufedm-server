@@ -13,6 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ufedmd-common/ints.h"
+#include "ufedmd-common/macros.h"
+
 static idx_t get_new_bus_index(struct platform *platform)
 {
 	idx_t tmp;

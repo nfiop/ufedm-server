@@ -10,12 +10,13 @@
 #include <string.h>
 
 #ifdef _WIN32
-#error "Windows is not supported yet"
-#elif defined(__APPLE__) && defined(__MACH__)
-#error "MacOS is not supported currently"
+#define non_demo_main win32_platform_main
+#define non_demo_platform_exit win32_platform_exit
 #elif defined(__linux__)
 #define non_demo_main linux_platform_main
 #define non_demo_platform_exit linux_platform_exit
+#elif defined(__APPLE__) && defined(__MACH__)
+#error "MacOS is not supported currently"
 #else
 #error "Not a supported OS"
 #endif
@@ -67,10 +68,40 @@ static int initialize_platform()
 	return rc;
 }
 
+#ifdef _WIN32
+static WSADATA wsa;
+#endif
+
+static errno_t platform_specific_init(void)
+{
+	/* NOTE: This is crucial. Otherwise, we can't use inet_pton or similar
+	 * functions on Windows.
+	 */
+#ifdef _WIN32
+	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+		return -EINVAL;
+	}
+#endif
+
+	return 0;
+}
+
+static void platform_specific_exit(void)
+{
+#ifdef _WIN32
+	WSACleanup();
+#endif
+}
+
 int main(int argc, char **argv)
 {
 	errno_t rc;
 	bool should_exit;
+
+	rc = platform_specific_init();
+	if (rc != 0)
+		return EXIT_FAILURE;
+
 	rc = parse_args(argc, argv, &should_exit);
 	if (rc != 0)
 		return EXIT_FAILURE;
@@ -139,6 +170,7 @@ free_locators_map:
 free_hotplug_queue:
 	hotplug_queue_destroy(&g_hotplug_queue);
 exit:
+	platform_specific_exit();
 	if (rc < 0)
 		return EXIT_FAILURE;
 	return EXIT_SUCCESS;

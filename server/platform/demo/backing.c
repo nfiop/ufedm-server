@@ -12,9 +12,13 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <stdlib.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// FIXME: Support mmap-file functionality on Windows as well
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 
 errno_t demo_backing_heap_open(struct emulated_nand_device_backing *backing,
     size_t blocks_per_chip, uint64_t nand_data_oob_total_size,
@@ -56,6 +60,8 @@ exit:
 	return rc;
 }
 
+// FIXME: Support mmap-file functionality on Windows as well
+#ifndef _WIN32
 int demo_backing_file_open(const char *backing_file_path,
     struct emulated_nand_device_backing *backing,
     const struct nand_device_geometry *geometry,
@@ -148,6 +154,7 @@ void demo_backing_file_close(struct emulated_nand_device_backing *backing)
 	close(backing->backing_fd);
 	free(backing->blocks);
 }
+#endif
 
 void demo_backing_heap_close(struct emulated_nand_device_backing *backing)
 {

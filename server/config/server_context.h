@@ -6,7 +6,15 @@
 #ifndef SERVER__CONFIG_INI_CONFIG_H
 #define SERVER__CONFIG_INI_CONFIG_H
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
