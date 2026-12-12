@@ -28,7 +28,7 @@
  * Convenience macros. We use "direct" macro expansions for error and regular
  * messages because it would have a warning otherwise on comparison to level 0.
  */
-#define LOG_REGULAR(...)                                                         \
+#define LOG_REGULAR(...)                                                       \
 	do {                                                                   \
 		fprintf(stderr, __VA_ARGS__);                                  \
 	} while (0)

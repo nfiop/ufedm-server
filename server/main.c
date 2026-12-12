@@ -95,7 +95,8 @@ int main(int argc, char **argv)
 		if (rc == -EBUSY) {
 			LOG_ERROR("Another instance is running\n");
 		} else {
-			LOG_ERROR("Error while trying to acquire PID lock: %s\n",
+			LOG_ERROR(
+			    "Error while trying to acquire PID lock: %s\n",
 			    strerror(-rc));
 		}
 
