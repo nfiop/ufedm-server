@@ -80,7 +80,7 @@ typedef struct {
 static void handle_sigint(int sig)
 {
 	UNUSED(sig);
-	LOG_ERROR("\nCaught Ctrl+C!\n");
+	LOG_REGULAR("\nCaught Ctrl+C!\n");
 	s_exit = 1;
 }
 
@@ -568,7 +568,7 @@ static void close_tcp_callback(uv_handle_t *handle)
 
 static void stop_callback(uv_async_t *handle)
 {
-	LOG_ERROR("Stopping server!\n");
+	LOG_REGULAR("Stopping server!\n");
 	uv_close((uv_handle_t *)&s_server, close_tcp_callback);
 	uv_close((uv_handle_t *)handle, NULL);
 	uv_stop(&s_loop);

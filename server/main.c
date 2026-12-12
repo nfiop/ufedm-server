@@ -57,7 +57,7 @@ static int initialize_platform()
 		platform_exit = non_demo_platform_exit;
 	} else {
 #if defined(__linux__)
-		LOG_INFO("info: using demo mode, consider using nandsim for "
+		LOG_INFO("using demo mode, consider using nandsim for "
 			 "MTD integration with other non-emulated devices.\n");
 #endif
 		rc = demo_main(&s_context);
@@ -95,7 +95,7 @@ int main(int argc, char **argv)
 		if (rc == -EBUSY) {
 			LOG_ERROR("Another instance is running\n");
 		} else {
-			LOG_INFO("Error while trying to acquire PID lock: %s\n",
+			LOG_ERROR("Error while trying to acquire PID lock: %s\n",
 			    strerror(-rc));
 		}
 

@@ -16,19 +16,32 @@
  *   LOG_VERBOSE(1, "Starting application\n");
  *   LOG_VERBOSE(2, "Debug value: %d\n", value);
  */
-#define LOG_VERBOSE(level, ...)                                                \
+#define LOG_VERBOSE(level, level_str, ...)                                     \
 	do {                                                                   \
-		if (g_opts.verbose >= (level))                                 \
+		if (g_opts.verbose >= (level)) {                               \
+			fprintf(stderr, "%s: ", level_str);                    \
 			fprintf(stderr, __VA_ARGS__);                          \
+		}                                                              \
 	} while (0)
 
 /*
- * Convenience macros.
+ * Convenience macros. We use "direct" macro expansions for error and regular
+ * messages because it would have a warning otherwise on comparison to level 0.
  */
-#define LOG_ERROR(...) fprintf(stderr, __VA_ARGS__)
-#define LOG_INFO(...) LOG_VERBOSE(1, __VA_ARGS__)
-#define LOG_DEBUG(...) LOG_VERBOSE(2, __VA_ARGS__)
-#define LOG_TRACE(...) LOG_VERBOSE(3, __VA_ARGS__)
+#define LOG_REGULAR(...)                                                         \
+	do {                                                                   \
+		fprintf(stderr, __VA_ARGS__);                                  \
+	} while (0)
+
+#define LOG_ERROR(...)                                                         \
+	do {                                                                   \
+		fprintf(stderr, "ERROR: ");                                    \
+		fprintf(stderr, __VA_ARGS__);                                  \
+	} while (0)
+
+#define LOG_INFO(...) LOG_VERBOSE(1, "INFO", __VA_ARGS__)
+#define LOG_DEBUG(...) LOG_VERBOSE(2, "DEBUG", __VA_ARGS__)
+#define LOG_TRACE(...) LOG_VERBOSE(3, "TRACE", __VA_ARGS__)
 
 /*
  * Execute a statement only when verbosity is sufficient.
