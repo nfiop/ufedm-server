@@ -1,0 +1,20 @@
+/*
+ * SPDX-License-Identifier: GPL-2.0-only
+ * Copyright (c) 2026 Liav A
+ */
+
+#ifndef __UUID_V4_H
+#define __UUID_V4_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+	uint8_t bytes[16];
+} uuid_v4_t;
+
+int uuid_generate_new_v4(uuid_v4_t *uuid);
+bool uuid_v4_equals(const uuid_v4_t *uuid_a, const uuid_v4_t *uuid_b);
+void uuid_to_string(const uuid_v4_t *uuid, char output[37]);
+
+#endif

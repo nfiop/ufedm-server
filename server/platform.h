@@ -9,6 +9,7 @@
 #include "common/errno.h"
 #include "common/nand.h"
 #include "common/types.h"
+#include "common/uuid.h"
 
 /* Used in struct platform */
 #include "ufedmd-common/hashmap.h"
@@ -75,6 +76,8 @@ struct nand_device_descriptor {
 };
 
 struct nand_device {
+	uuid_v4_t uuid;
+
 	char *chip_name;
 	char *vendor_name;
 

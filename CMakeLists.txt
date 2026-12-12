@@ -24,7 +24,7 @@ set(SERVER_SOURCES server/main.c
             server/demo/backing.c
             server/demo/main.c)
 
-set(COMMON_SOURCES common/fixed_list.c common/parse_int.c)
+set(COMMON_SOURCES common/fixed_list.c common/parse_int.c common/uuid.c)
 
 set(EXTERNAL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/libs/os-lock/lock.c)
 

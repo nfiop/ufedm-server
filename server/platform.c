@@ -493,6 +493,8 @@ static errno_t create_new_nand_device(struct nand_device **devp,
 		goto free_dev;
 	}
 
+	uuid_generate_new_v4(&new_dev->uuid);
+
 	new_dev->priv = priv;
 	new_dev->destroy_priv = destroy_priv;
 
