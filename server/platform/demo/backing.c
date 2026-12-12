@@ -3,9 +3,9 @@
  * Copyright (c) 2026 Liav A
  */
 
-#include "server/demo/backing.h"
-#include "server/demo/metadata.h"
-#include "server/platform.h"
+#include "server/platform/demo/backing.h"
+#include "server/platform/demo/metadata.h"
+#include "server/platform/platform.h"
 
 #include "ufedmd-common/macros.h"
 

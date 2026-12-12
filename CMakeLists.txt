@@ -15,14 +15,14 @@ message(STATUS "System: ${CMAKE_SYSTEM_NAME}")
 
 set(SERVER_SOURCES server/main.c
             server/params.c
-            server/platform.c
             server/hotplug_queue.c
-            server/pid_lock.c
             server/server.c
             server/config/ini_parse.c
             server/config/parser.c
-            server/demo/backing.c
-            server/demo/main.c)
+            server/platform/platform.c
+            server/platform/demo/backing.c
+            server/platform/demo/main.c
+            server/platform/pid_lock.c)
 
 set(COMMON_SOURCES common/fixed_list.c common/parse_int.c common/uuid.c)
 
@@ -30,7 +30,7 @@ set(EXTERNAL_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/libs/os-lock/lock.c)
 
 # FIXME: Add a flag to select other platforms (like Windows, or possibly
 # other Linux libc's)
-set(PLATFORM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/server/linux/main.c)
+set(PLATFORM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/server/platform/linux/main.c)
 
 add_executable(ImNANDConnector ${SERVER_SOURCES}
                                ${EXTERNAL_SOURCES}

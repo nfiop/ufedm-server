@@ -16,7 +16,7 @@
 #include "common/types.h"
 
 #include "server/config/server_context.h"
-#include "server/platform.h"
+#include "server/platform/platform.h"
 
 #include "ufedmd-common/macros.h"
 

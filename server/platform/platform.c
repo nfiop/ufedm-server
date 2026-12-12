@@ -3,13 +3,11 @@
  * Copyright (c) 2026 Liav A
  */
 
-#include "server/platform.h"
+#include "server/platform/platform.h"
 
-#include "platform.h"
 #include "ufedmd-common/ints.h"
 #include "ufedmd-common/macros.h"
 
-#include <asm-generic/errno-base.h>
 #include <assert.h>
 #include <pthread.h>
 #include <stdlib.h>

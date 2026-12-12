@@ -27,8 +27,8 @@
 
 #include "server/config/parser.h"
 #include "server/hotplug_queue.h"
-#include "server/pid_lock.h"
-#include "server/platform.h"
+#include "server/platform/pid_lock.h"
+#include "server/platform/platform.h"
 #include "server/server.h"
 
 extern errno_t non_demo_main(const struct server_context *context);

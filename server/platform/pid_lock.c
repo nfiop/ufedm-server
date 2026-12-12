@@ -10,7 +10,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-#include "server/pid_lock.h"
+#include "server/platform/pid_lock.h"
 
 /* Imported from libs/os-lock submodule */
 #include "lock.h"
