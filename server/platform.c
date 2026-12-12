@@ -34,7 +34,10 @@ static int nand_bus_compare(const void *a, const void *b, void *udata)
 	UNUSED(udata);
 	const struct nand_bus *ua = a;
 	const struct nand_bus *ub = b;
-	return strcmp(ua->uniq_name, ub->uniq_name);
+	/* Like strcmp */
+	if (ua->unique_id == ub->unique_id)
+		return 0;
+	return 1;
 }
 
 static uint64_t nand_bus_hash(const void *item, uint64_t seed0, uint64_t seed1)
@@ -463,7 +466,7 @@ static errno_t attach_device_to_bus_slot(
 	errno_t rc = 0;
 
 	pthread_rwlock_wrlock(&slot->device_lock);
-	if (!slot)
+	if (!slot->device)
 		slot->device = dev;
 	else
 		rc = -EEXIST;

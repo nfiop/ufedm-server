@@ -129,15 +129,13 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	if (rc < 0)
 		goto free_priv;
 
+	/* If this fails, the destroy sequence in the attach "process" will
+	 * destroy & free the private data as well.
+	 */
 	rc = GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(
 	    locator, 0, &desc, priv, destroy_demo_nand_device_private_data);
 
-	if (rc < 0)
-		goto destroy_priv;
-
-	return 0;
-destroy_priv:
-	destroy_demo_nand_device_private_data(priv);
+	return rc;
 free_priv:
 	free(priv);
 exit:
