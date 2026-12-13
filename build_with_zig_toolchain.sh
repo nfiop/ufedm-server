@@ -117,13 +117,6 @@ else
     exit 1
 fi
 
-# Create a copy of jansson so the ufedmd (as a library) can compile as well.
-# We need to do this, because we don't invoke the build script for the ufedmd
-# as a library, so we need to manage its "dependencies".
-# FIXME: This is quite ugly. Find a better way to handle this.
-mkdir -p $BUILD_DIR/ufedmd/build/jansson/src
-rsync -r $ROOT_DIR/libs/ufedmd/libs/jansson/ $BUILD_DIR/ufedmd/build/jansson/src
-
 # Configure
 echo "================================"
 echo "Target:    $TARGET"
