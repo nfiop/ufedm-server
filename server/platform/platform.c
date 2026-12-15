@@ -99,7 +99,7 @@ static errno_t generate_unique_bus_name(
 		break;
 
 	default:
-		assert(false);
+		ASSERTION_NOT_REACHED();
 	}
 
 	// FIXME: Use u64 formatting for bus_num
