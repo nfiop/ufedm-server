@@ -442,7 +442,7 @@ static bool parse_cmd_in_path(const char *path, enum imnand_protocol_cmd *cmdp)
 	return false;
 }
 
-static bool parse_path(request_t *r)
+static http_res_code_t parse_path(request_t *r)
 {
 	int parser_rc;
 	char *saveptr = NULL;
@@ -465,10 +465,13 @@ static bool parse_path(request_t *r)
 	    imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
 	};
 
-	if (!token)
-		return false;
-	if (!parse_cmd_in_path(token, &r->request_details.cmd))
-		return false;
+	if (!token) {
+		return HTTP2_RES_CODE_NOT_FOUND;
+	}
+
+	if (!parse_cmd_in_path(token, &r->request_details.cmd)) {
+		return HTTP2_RES_CODE_NOT_FOUND;
+	}
 
 	cmd_parse = parsers[(unsigned)r->request_details.cmd];
 
@@ -476,20 +479,23 @@ static bool parse_path(request_t *r)
 	token = strtok_r(NULL, "/", &saveptr);
 	parameter_idx = 0;
 	while (token != NULL) {
-		if (!cmd_parse)
-			return false;
+		if (!cmd_parse) {
+			return HTTP2_RES_CODE_BAD_REQUEST;
+		}
 		parser_rc =
 		    cmd_parse(&r->request_details, parameter_idx, token);
 		/* Some error occured, give up */
-		if (parser_rc < 0)
-			return false;
+		if (parser_rc < 0) {
+			return HTTP2_RES_CODE_BAD_REQUEST;
+		}
 		token = strtok_r(NULL, "/", &saveptr);
 		/* This is the last parameter to parse, so if there are more,
 		 * fail now */
 		if (parser_rc == 0) {
 			if (!token)
-				return true;
-			return false;
+				return HTTP2_RES_CODE_OK;
+
+			return HTTP2_RES_CODE_BAD_REQUEST;
 		}
 
 		/* Otherwise, a positive value indicates remaining parameters to
@@ -498,28 +504,50 @@ static bool parse_path(request_t *r)
 	}
 
 	/* If there's no parse method, there is no need to parse anything */
-	return !cmd_parse;
+	return cmd_parse ? HTTP2_RES_CODE_BAD_REQUEST : HTTP2_RES_CODE_OK;
 }
 
-static bool job_has_been_declined_with_404(job_t *job)
+static bool job_has_been_declined_with_error(job_t *job)
 {
 	char buffer[2048];
+	http_res_code_t res_code;
 	request_t *r = job->request;
 
-	// FIXME: 404 is not a very good code for numerical parsing that has
-	// failed or other scenarios where the request command is correct but
-	// other conditions are not met.
-	if (!parse_path(r)) {
-		snprintf(buffer, sizeof(buffer),
-		    "404 Not Found\n"
-		    "Method: %s\n"
-		    "Path: %s\n"
-		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+	res_code = parse_path(r);
+	if (res_code != HTTP2_RES_CODE_OK) {
+		if (res_code == HTTP2_RES_CODE_NOT_FOUND) {
+			snprintf(buffer, sizeof(buffer),
+			    "404 Not Found\n"
+			    "Method: %s\n"
+			    "Path: %s\n"
+			    "Body size: %zu\n",
+			    r->method, r->raw_path, r->body_len);
+		} else if (res_code == HTTP2_RES_CODE_BAD_REQUEST) {
+			snprintf(buffer, sizeof(buffer),
+			    "400 Bad Request\n"
+			    "Method: %s\n"
+			    "Path: %s\n"
+			    "Body size: %zu\n",
+			    r->method, r->raw_path, r->body_len);
+		} else if (res_code == HTTP2_RES_CODE_METHOD_NOT_ALLOWED) {
+			snprintf(buffer, sizeof(buffer),
+			    "405 Method Not Allowed\n"
+			    "Method: %s\n"
+			    "Path: %s\n"
+			    "Body size: %zu\n",
+			    r->method, r->raw_path, r->body_len);
+		} else {
+			snprintf(buffer, sizeof(buffer),
+			    "%u (Unspecified HTTP error?)\n"
+			    "Method: %s\n"
+			    "Path: %s\n"
+			    "Body size: %zu\n",
+			    res_code, r->method, r->raw_path, r->body_len);
+		}
 
 		job->result = strdup(buffer);
 		job->result_len = job->result ? strlen(job->result) : 0;
-		job->http_response_code = 404;
+		job->http_response_code = res_code;
 		return true;
 	}
 
@@ -536,7 +564,7 @@ static void do_work(uv_work_t *work)
 	job_t *job = (job_t *)work->data;
 	request_t *r;
 
-	if (job_has_been_declined_with_404(job))
+	if (job_has_been_declined_with_error(job))
 		return;
 
 	r = job->request;

@@ -11,6 +11,13 @@
 #include "common/nand.h"
 #include "common/uuid.h"
 
+#define HTTP2_RES_CODE_BAD_REQUEST (400)
+#define HTTP2_RES_CODE_NOT_FOUND (404)
+#define HTTP2_RES_CODE_METHOD_NOT_ALLOWED (405)
+#define HTTP2_RES_CODE_OK (200)
+
+typedef unsigned http_res_code_t;
+
 enum imnand_protocol_cmd {
 	/* Ping command, possibly for active keep-alives.
 	 *
