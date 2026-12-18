@@ -214,7 +214,7 @@ static void flush_http2(client_t *c)
 						   : (uv_stream_t *)&c->pipe;
 
 	while ((len = nghttp2_session_mem_send2(c->session, &data)) > 0) {
-		wr = calloc(1, sizeof(*wr));
+		wr = zalloc_obj(wr);
 
 		if (!wr) {
 			close_client(c);
@@ -261,7 +261,7 @@ static void submit_response(client_t *c, int32_t stream_id,
 	    {status_name, (uint8_t *)status_value, 7, 3, NGHTTP2_NV_FLAG_NONE},
 	    {type_name, type_value, 12, 10, NGHTTP2_NV_FLAG_NONE}};
 
-	r = calloc(1, sizeof(*r));
+	r = zalloc_obj(r);
 	if (!r) {
 		free(body);
 		close_client(c);
@@ -623,7 +623,7 @@ static void after_work(uv_work_t *work, int status)
 static void dispatch_request(client_t *c, request_t *r)
 {
 	int rv;
-	job_t *job = calloc(1, sizeof(*job));
+	job_t *job = zalloc_obj(job);
 
 	if (!job) {
 		free_request(r);
@@ -650,11 +650,13 @@ static void dispatch_request(client_t *c, request_t *r)
 static int on_begin_headers(
     nghttp2_session *session, const nghttp2_frame *frame, void *user_data)
 {
+	request_t *r;
 	UNUSED(user_data);
+
 	if (frame->hd.type != NGHTTP2_HEADERS)
 		return 0;
 
-	request_t *r = calloc(1, sizeof(*r));
+	r = zalloc_obj(r);
 
 	if (!r)
 		return NGHTTP2_ERR_CALLBACK_FAILURE;
@@ -801,7 +803,7 @@ static void on_tcp_connection(uv_stream_t *server, int status)
 	if (status < 0)
 		return;
 
-	c = calloc(1, sizeof(*c));
+	c = zalloc_obj(c);
 	if (!c)
 		return;
 
@@ -863,7 +865,7 @@ static void on_ipc_connection(uv_stream_t *server, int status)
 	if (status < 0)
 		return;
 
-	c = calloc(1, sizeof(*c));
+	c = zalloc_obj(c);
 	if (!c)
 		return;
 
