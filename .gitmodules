@@ -7,3 +7,6 @@
 [submodule "libs/nghttp2"]
 	path = libs/nghttp2
 	url = https://github.com/nghttp2/nghttp2
+[submodule "libs/QCBOR"]
+	path = libs/QCBOR
+	url = https://github.com/laurencelundblade/QCBOR

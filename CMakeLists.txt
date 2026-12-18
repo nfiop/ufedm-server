@@ -6,6 +6,7 @@ include (libs/ufedmd.cmake)
 include (libs/uv.cmake)
 include (libs/nghttp2.cmake)
 include (libs/inih.cmake)
+include (libs/qcbor.cmake)
 
 set(UFEDMD_EXTERNAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/libs/ufedmd)
 set(UFEDMD_SRC_DIR ${UFEDMD_EXTERNAL_DIR}/src)
@@ -59,9 +60,10 @@ target_include_directories(ImNANDConnector PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/libs/os-lock
         ${UFEDMD_SRC_DIR}
         ${UFEDMD_LIB_JANSSON_INCLUDE_DIR}
-        ${NGHTTP2_INCLUDE_DIR})
+        ${NGHTTP2_INCLUDE_DIR}
+        ${QCBOR_INCLUDE_DIR})
 
-set(BASE_LIBRARIES uv_a inih nghttp2 ${JANSSON_LIBRARY} ${UFEDMD_LIB_ARCHIVE})
+set(BASE_LIBRARIES uv_a inih nghttp2 QCBOR ${JANSSON_LIBRARY} ${UFEDMD_LIB_ARCHIVE})
 
 target_link_libraries(ImNANDConnector PRIVATE ${BASE_LIBRARIES} ${PLATFORM_LIBRARIES})
 target_compile_definitions(ImNANDConnector PRIVATE ${PLATFORM_DEFINITIONS})
