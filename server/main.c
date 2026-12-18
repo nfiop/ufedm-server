@@ -159,7 +159,7 @@ int main(int argc, char **argv)
 	/* The heart of the program. When this exits, we are done. */
 	rc = server_main(&s_context);
 	if (rc < 0) {
-		LOG_ERROR("Unclean server exit: rc=%d", rc);
+		LOG_ERROR("Unclean server exit: rc=%d\n", rc);
 	}
 
 	/* De-initialize platform before exiting. */
