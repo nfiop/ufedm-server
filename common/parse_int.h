@@ -28,4 +28,8 @@ errno_t parse_decimal_u32(const char *s, uint32_t *out);
 errno_t parse_hex_u32(const char *s, uint32_t *out);
 errno_t parse_u32(const char *s, uint32_t *out);
 
+errno_t parse_decimal_u64(const char *s, uint64_t *out);
+errno_t parse_hex_u64(const char *s, uint64_t *out);
+errno_t parse_u64(const char *s, uint64_t *out);
+
 #endif

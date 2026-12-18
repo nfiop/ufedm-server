@@ -240,17 +240,6 @@ errno_t platform_base_init(
 
 #define GLOBAL_PLATFORM_BASE_DESTROY() platform_base_destroy(&g_platform)
 
-typedef enum {
-	NAND_BUS_TYPE_EMULATED,
-	NAND_BUS_TYPE_USB,
-	NAND_BUS_TYPE_PLATFORM,
-} nand_bus_type_t;
-
-typedef struct {
-	nand_bus_type_t bus_type;
-	idx_t bus_num;
-} nand_bus_locator_t;
-
 errno_t verify_nand_device_geometry(
     const struct nand_device_geometry *geometry);
 

@@ -22,9 +22,11 @@
 #include "ufedmd-common/macros.h"
 
 #include "config/server_context.h"
+#include "server/proto_cmds.h"
 #include "server/signal_handler.h"
 
 #include "common/logger.h"
+#include "common/parse_int.h"
 #include "common/uv_errno.h"
 
 #define MAX_BODY (1024 * 1024)
@@ -45,7 +47,9 @@ typedef struct response_context response_context_t;
 struct request {
 	int32_t stream_id;
 	char method[32];
+	char raw_path[1024];
 	char path[1024];
+	struct imnand_request request_details;
 
 	char *body;
 	size_t body_len;
@@ -88,6 +92,7 @@ typedef struct {
 	client_t *client;
 	request_t *request;
 
+	unsigned http_response_code;
 	char *result;
 	size_t result_len;
 } job_t;
@@ -231,21 +236,21 @@ static void flush_http2(client_t *c)
 }
 
 /* Response submission (EVENT LOOP ONLY) */
-static void submit_response(
-    client_t *c, int32_t stream_id, char *body, size_t body_len)
+static void submit_response(client_t *c, int32_t stream_id,
+    unsigned http_res_code, char *body, size_t body_len)
 {
-	static uint8_t status_name[] = ":status";
-	static uint8_t status_value[] = "200";
+	response_context_t *r;
+	uint8_t status_name[] = ":status";
+	char status_value[4];
+	uint8_t type_name[] = "content-type";
+	uint8_t type_value[] = "text/plain";
 
-	static uint8_t type_name[] = "content-type";
-	static uint8_t type_value[] = "text/plain";
-
+	snprintf(status_value, sizeof(status_value), "%03u", http_res_code);
 	nghttp2_nv headers[] = {
-	    {status_name, status_value, 7, 3, NGHTTP2_NV_FLAG_NONE},
+	    {status_name, (uint8_t *)status_value, 7, 3, NGHTTP2_NV_FLAG_NONE},
 	    {type_name, type_value, 12, 10, NGHTTP2_NV_FLAG_NONE}};
 
-	response_context_t *r = calloc(1, sizeof(*r));
-
+	r = calloc(1, sizeof(*r));
 	if (!r) {
 		free(body);
 		close_client(c);
@@ -301,27 +306,251 @@ static int on_stream_close(nghttp2_session *session, int32_t stream_id,
 	return 0;
 }
 
+typedef int (*cmd_parse_t)(
+    struct imnand_request *r, size_t parameter_idx, const char *parameter);
+
+#define REMAINING_PARAMETERS(__params_count, __current_idx)                    \
+	(__params_count - 1 - __current_idx)
+
+static int imnand_protocol_cmd_with_bus_locator(
+    struct imnand_request *r, size_t parameter_idx, const char *parameter)
+{
+	if (parameter_idx == 0) {
+		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
+		    0)
+			return -1;
+		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(2, parameter_idx);
+	}
+
+	if (parameter_idx == 1) {
+		if (parse_decimal_u64(parameter, &r->dev_id_locator.bus_num) <
+		    0)
+			return -1;
+		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(2, parameter_idx);
+	}
+
+	return 0;
+}
+
+static int imnand_protocol_cmd_with_bus_locator_and_uuid(
+    struct imnand_request *r, size_t parameter_idx, const char *parameter)
+{
+	if (parameter_idx == 0) {
+		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
+		    0)
+			return -1;
+		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(3, parameter_idx);
+	}
+
+	if (parameter_idx == 1) {
+		if (parse_decimal_u64(parameter, &r->dev_id_locator.bus_num) <
+		    0)
+			return -1;
+		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(3, parameter_idx);
+	}
+
+	if (parameter_idx == 2) {
+		if (string_to_uuid_v4(
+			parameter, strlen(parameter), &r->dev_uuid) < 0)
+			return -1;
+		return REMAINING_PARAMETERS(3, parameter_idx);
+	}
+
+	return 0;
+}
+
+static int imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id(
+    struct imnand_request *r, size_t parameter_idx, const char *parameter)
+{
+	if (parameter_idx == 0) {
+		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
+		    0)
+			return -1;
+		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(4, parameter_idx);
+	}
+
+	if (parameter_idx == 1) {
+		if (parse_decimal_u64(parameter, &r->dev_id_locator.bus_num) <
+		    0)
+			return -1;
+		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(4, parameter_idx);
+	}
+
+	if (parameter_idx == 2) {
+		if (string_to_uuid_v4(
+			parameter, strlen(parameter), &r->dev_uuid) < 0)
+			return -1;
+		return REMAINING_PARAMETERS(4, parameter_idx);
+	}
+
+	if (parameter_idx == 3) {
+		if (parse_decimal_u64(parameter, &r->index) < 0)
+			return -1;
+		return REMAINING_PARAMETERS(4, parameter_idx);
+	}
+
+	return 0;
+}
+
+#define PARSER_KEY_MATCH(__key, __name) (strcmp(__key, __name) == 0)
+
+#define TRY_MATCH_CMD_KEY(__cmdp, __key_value, __name, __key)                  \
+	do {                                                                   \
+		if (PARSER_KEY_MATCH(__key, __name)) {                         \
+			*__cmdp = __key_value;                                 \
+			return true;                                           \
+		}                                                              \
+	} while (0)
+
+static bool parse_cmd_in_path(const char *path, enum imnand_protocol_cmd *cmdp)
+{
+	TRY_MATCH_CMD_KEY(cmdp, IMNAND_PROTOCOL_CMD_PING, "ping", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_PLATFORM, "query_platform", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_DEVICES, "query_devices", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_DRIVERS, "query_drivers", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_DEVICE, "query_device", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_LOAD_MTD_CONFIGURATION, "load_mtd", path);
+	TRY_MATCH_CMD_KEY(cmdp, IMNAND_PROTOCOL_CMD_UNLOAD_MTD_CONFIGURATION,
+	    "unload_mtd", path);
+	TRY_MATCH_CMD_KEY(cmdp, IMNAND_PROTOCOL_CMD_RELOAD_MTD_CONFIGURATION,
+	    "reload_mtd", path);
+	TRY_MATCH_CMD_KEY(cmdp, IMNAND_PROTOCOL_CMD_ERASE_DEVICE_ALL_BLOCKS,
+	    "erase_all_blocks", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_ERASE_DEVICE_BLOCK, "erase_block", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_WRITE_DEVICE_PAGE, "write_page", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_READ_DEVICE_PAGE, "read_page", path);
+	return false;
+}
+
+static bool parse_path(request_t *r)
+{
+	int parser_rc;
+	char *saveptr = NULL;
+	size_t parameter_idx;
+	cmd_parse_t cmd_parse;
+
+	char *token = strtok_r(r->path, "/", &saveptr);
+	cmd_parse_t parsers[__IMNAND_PROTOCOL_LAST_INDEX] = {
+	    NULL, // IMNAND_PROTOCOL_CMD_PING = 0,
+	    NULL, // IMNAND_PROTOCOL_CMD_QUERY_PLATFORM = 1,
+	    NULL, // IMNAND_PROTOCOL_CMD_QUERY_DEVICES = 2,
+	    NULL, // IMNAND_PROTOCOL_CMD_QUERY_DRIVERS = 3,
+	    imnand_protocol_cmd_with_bus_locator,
+	    imnand_protocol_cmd_with_bus_locator_and_uuid,
+	    imnand_protocol_cmd_with_bus_locator_and_uuid,
+	    imnand_protocol_cmd_with_bus_locator_and_uuid,
+	    imnand_protocol_cmd_with_bus_locator_and_uuid,
+	    imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+	    imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+	    imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+	};
+
+	if (!token)
+		return false;
+	if (!parse_cmd_in_path(token, &r->request_details.cmd))
+		return false;
+
+	cmd_parse = parsers[(unsigned)r->request_details.cmd];
+
+	/* Get to the first parameter */
+	token = strtok_r(NULL, "/", &saveptr);
+	parameter_idx = 0;
+	while (token != NULL) {
+		if (!cmd_parse)
+			return false;
+		parser_rc =
+		    cmd_parse(&r->request_details, parameter_idx, token);
+		/* Some error occured, give up */
+		if (parser_rc < 0)
+			return false;
+		token = strtok_r(NULL, "/", &saveptr);
+		/* This is the last parameter to parse, so if there are more,
+		 * fail now */
+		if (parser_rc == 0) {
+			if (!token)
+				return true;
+			return false;
+		}
+
+		/* Otherwise, a positive value indicates remaining parameters to
+		 * parse */
+		parameter_idx++;
+	}
+
+	/* If there's no parse method, there is no need to parse anything */
+	return !cmd_parse;
+}
+
+static bool job_has_been_declined_with_404(job_t *job)
+{
+	char buffer[2048];
+	request_t *r = job->request;
+
+	// FIXME: 404 is not a very good code for numerical parsing that has
+	// failed or other scenarios where the request command is correct but
+	// other conditions are not met.
+	if (!parse_path(r)) {
+		snprintf(buffer, sizeof(buffer),
+		    "404 Not Found\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+
+		job->result = strdup(buffer);
+		job->result_len = job->result ? strlen(job->result) : 0;
+		job->http_response_code = 404;
+		return true;
+	}
+
+	return false;
+}
+
 /*
  * Runs in a worker thread.
  * Never access nghttp2_session here.
  */
 static void do_work(uv_work_t *work)
 {
-	job_t *job = (job_t *)work->data;
-
-	request_t *r = job->request;
-
 	char buffer[2048];
+	job_t *job = (job_t *)work->data;
+	request_t *r;
+
+	if (job_has_been_declined_with_404(job))
+		return;
+
+	r = job->request;
 
 	snprintf(buffer, sizeof(buffer),
 	    "Hello from worker thread!\n"
 	    "Method: %s\n"
 	    "Path: %s\n"
 	    "Body size: %zu\n",
-	    r->method, r->path, r->body_len);
+	    r->method, r->raw_path, r->body_len);
 
 	job->result = strdup(buffer);
 	job->result_len = job->result ? strlen(job->result) : 0;
+	job->http_response_code = 200;
 }
 
 /*
@@ -334,8 +563,8 @@ static void after_work(uv_work_t *work, int status)
 	client_t *c = job->client;
 
 	if (status == 0 && !c->closing && job->result) {
-		submit_response(
-		    c, job->request->stream_id, job->result, job->result_len);
+		submit_response(c, job->request->stream_id,
+		    job->http_response_code, job->result, job->result_len);
 
 		job->result = NULL;
 	}
@@ -420,10 +649,13 @@ static int on_header(nghttp2_session *session, const nghttp2_frame *frame,
 	}
 
 	if (namelen == 5 && memcmp(name, ":path", 5) == 0) {
-		n = valuelen < sizeof(r->path) - 1 ? valuelen
-						   : sizeof(r->path) - 1;
+		n = valuelen < sizeof(r->raw_path) - 1
+			? valuelen
+			: sizeof(r->raw_path) - 1;
 
+		memcpy(r->raw_path, value, n);
 		memcpy(r->path, value, n);
+		r->raw_path[n] = '\0';
 		r->path[n] = '\0';
 	}
 

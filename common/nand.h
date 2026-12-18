@@ -15,4 +15,17 @@ struct nand_device_geometry {
 	size_param_t blocks_cnt;
 };
 
+typedef uint8_t nand_bus_type_t;
+enum {
+	NAND_BUS_TYPE_EMULATED = 0,
+	NAND_BUS_TYPE_USB = 1,
+	NAND_BUS_TYPE_PLATFORM = 2,
+	__NAND_BUS_TYPE_MAX,
+};
+
+typedef struct {
+	nand_bus_type_t bus_type;
+	idx_t bus_num;
+} nand_bus_locator_t;
+
 #endif
