@@ -6,6 +6,7 @@
 #include "server/server.h"
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,11 +81,44 @@ struct client {
 	nghttp2_session *session;
 
 	int closing;
-	int tcp_closed;
-	int jobs;
-
+	atomic_uint refs;
 	response_context_t *responses;
 };
+
+static void free_client_resources(client_t *c)
+{
+	response_context_t *r;
+	if (c->session)
+		nghttp2_session_del(c->session);
+
+	r = c->responses;
+
+	while (r) {
+		response_context_t *next = r->next;
+		free(r->body);
+		free(r);
+		r = next;
+	}
+}
+
+static void client_free(client_t *c)
+{
+	free_client_resources(c);
+	free(c);
+}
+
+static inline void client_ref(client_t *client)
+{
+	atomic_fetch_add_explicit(&client->refs, 1, memory_order_relaxed);
+}
+
+static inline void client_unref(client_t *client)
+{
+	if (atomic_fetch_sub_explicit(&client->refs, 1, memory_order_acq_rel) ==
+	    1) {
+		client_free(client);
+	}
+}
 
 typedef struct {
 	uv_work_t work;
@@ -97,33 +131,10 @@ typedef struct {
 	size_t result_len;
 } job_t;
 
-static void maybe_free_client(client_t *c)
-{
-	response_context_t *r;
-	if (!c->tcp_closed || c->jobs != 0)
-		return;
-
-	if (c->session)
-		nghttp2_session_del(c->session);
-
-	r = c->responses;
-
-	while (r) {
-		response_context_t *next = r->next;
-		free(r->body);
-		free(r);
-		r = next;
-	}
-
-	free(c);
-}
-
 static void on_tcp_closed(uv_handle_t *handle)
 {
 	client_t *c = handle->data;
-
-	c->tcp_closed = 1;
-	maybe_free_client(c);
+	client_unref(c);
 }
 
 static void close_client(client_t *c)
@@ -602,9 +613,8 @@ static void after_work(uv_work_t *work, int status)
 
 	free(job);
 
-	c->jobs--;
-
-	maybe_free_client(c);
+	/* Unref the client now, as we "donated" a ref in dispatch_request */
+	client_unref(c);
 }
 
 static void dispatch_request(client_t *c, request_t *r)
@@ -623,12 +633,11 @@ static void dispatch_request(client_t *c, request_t *r)
 
 	job->work.data = job;
 
-	c->jobs++;
-
+	/* We "donate" a ref, so it will be dropped when the work is done */
+	client_ref(c);
 	rv = uv_queue_work(s_loop, &job->work, do_work, after_work);
-
 	if (rv < 0) {
-		c->jobs--;
+		client_unref(c);
 		free_request(r);
 		free(job);
 		close_client(c);
@@ -798,6 +807,10 @@ static void on_tcp_connection(uv_stream_t *server, int status)
 		return;
 	}
 
+	/* 1 is the initial value of the ref count, 0 means dropped and can be
+	 * free.
+	 */
+	atomic_init(&c->refs, 1);
 	c->tcp.data = c;
 	c->conn_type = CLIENT_CONN_TYPE_TCP;
 
@@ -856,6 +869,10 @@ static void on_ipc_connection(uv_stream_t *server, int status)
 		return;
 	}
 
+	/* 1 is the initial value of the ref count, 0 means dropped and can be
+	 * free.
+	 */
+	atomic_init(&c->refs, 1);
 	c->pipe.data = c;
 	c->conn_type = CLIENT_CONN_TYPE_PIPE;
 
