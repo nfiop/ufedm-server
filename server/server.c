@@ -22,7 +22,7 @@
 #include "ufedmd-common/macros.h"
 
 #include "config/server_context.h"
-#include "server/proto_cmds.h"
+#include "server/protocol.h"
 #include "server/signal_handler.h"
 
 #include "common/logger.h"
