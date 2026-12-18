@@ -36,7 +36,7 @@ static int parse_uint_base16(const char *s, unsigned int *out)
 	unsigned long val;
 
 	errno = 0;
-	val = strtoul(s, &end, 10);
+	val = strtoul(s, &end, 16);
 
 	if (errno == ERANGE)
 		return -ERANGE;
