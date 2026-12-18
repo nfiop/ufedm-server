@@ -15,4 +15,6 @@ typedef uint64_t idx_t;
 /* A fixed-size replacement for size_t for parse_int.h functions */
 typedef unsigned int size_param_t;
 
+typedef uint8_t char8_t;
+
 #endif
