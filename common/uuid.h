@@ -7,7 +7,10 @@
 #define __UUID_V4_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+
+#include "common/errno.h"
 
 typedef struct {
 	uint8_t bytes[16];
@@ -16,5 +19,6 @@ typedef struct {
 int uuid_generate_new_v4(uuid_v4_t *uuid);
 bool uuid_v4_equals(const uuid_v4_t *uuid_a, const uuid_v4_t *uuid_b);
 void uuid_v4_to_string(const uuid_v4_t *uuid, char output[37]);
+errno_t string_to_uuid_v4(const char *s, size_t len, uuid_v4_t *out);
 
 #endif

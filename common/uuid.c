@@ -99,3 +99,58 @@ bool uuid_v4_equals(const uuid_v4_t *uuid_a, const uuid_v4_t *uuid_b)
 	return !strncmp(
 	    (const char *)uuid_a, (const char *)uuid_b, sizeof(uuid_v4_t));
 }
+
+static int hex_value(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+
+	return -EINVAL;
+}
+
+errno_t string_to_uuid_v4(const char *s, size_t len, uuid_v4_t *out)
+{
+	size_t j, i;
+	static const size_t dash_positions[] = {8, 13, 18, 23};
+
+	if (!s || !out || len != 36)
+		return -EFAULT;
+
+	for (i = 0; i < 4; i++) {
+		if (s[dash_positions[i]] != '-')
+			return -EINVAL;
+	}
+
+	j = 0;
+
+	for (size_t i = 0; i < 36;) {
+		if (s[i] == '-') {
+			i++;
+			continue;
+		}
+
+		int hi = hex_value(s[i++]);
+		int lo = hex_value(s[i++]);
+
+		if (hi < 0 || lo < 0)
+			return -EINVAL;
+
+		out->bytes[j++] = (uint8_t)((hi << 4) | lo);
+	}
+
+	// UUID version must be 4.
+	if ((out->bytes[6] & 0xF0) != 0x40)
+		return -EINVAL;
+
+	// RFC UUID variant must be 10xxxxxx.
+	if ((out->bytes[8] & 0xC0) != 0x80)
+		return -EINVAL;
+
+	return 0;
+}
