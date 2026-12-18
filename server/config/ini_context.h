@@ -36,7 +36,7 @@ struct ini_context {
 	bool has_platform_section;
 	bool has_ipc_section;
 	bool has_tcp6_section;
-	bool has_tcp_section;
+	bool has_tcp4_section;
 };
 
 #endif

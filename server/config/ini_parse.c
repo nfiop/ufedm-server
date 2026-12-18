@@ -27,42 +27,6 @@ static errno_t copy_ini_value_as_string(char **p, const char *value)
 	return 0;
 }
 
-static errno_t parse_ipv4_addr(struct in_addr *addr, const char *value)
-{
-	errno_t rc;
-
-	rc = inet_pton(AF_INET, value, addr);
-	if (rc == 1) {
-		rc = 0;
-	} else if (rc == 0) {
-		/* Invalid IPv4 address */
-		rc = -EINVAL;
-	} else {
-		/* Some other error */
-		rc = -errno;
-	}
-
-	return rc;
-}
-
-static errno_t parse_ipv6_addr(struct in6_addr *addr, const char *value)
-{
-	errno_t rc;
-
-	rc = inet_pton(AF_INET6, value, addr);
-	if (rc == 1) {
-		rc = 0;
-	} else if (rc == 0) {
-		/* Invalid IPv6 address */
-		rc = -EINVAL;
-	} else {
-		/* Some other error */
-		rc = -errno;
-	}
-
-	return rc;
-}
-
 #define SECTION_KEY_MATCH(__key, __name) (strcmp(__key, __name) == 0)
 
 static errno_t parse_tcp6_section_key(
@@ -70,7 +34,7 @@ static errno_t parse_tcp6_section_key(
     const char *value)
 {
 	if (SECTION_KEY_MATCH(key, "host")) {
-		return parse_ipv6_addr(&values->tcp6.addr, value);
+		return copy_ini_value_as_string(&values->tcp6.addr, value);
 	}
 
 	if (SECTION_KEY_MATCH(key, "port")) {
@@ -80,15 +44,16 @@ static errno_t parse_tcp6_section_key(
 	return -EINVAL;
 }
 
-static errno_t parse_tcp_section_key(struct server_configuration_values *values,
-    const char *key, const char *value)
+static errno_t parse_tcp4_section_key(
+    struct server_configuration_values *values, const char *key,
+    const char *value)
 {
 	if (SECTION_KEY_MATCH(key, "host")) {
-		return parse_ipv4_addr(&values->tcp.addr, value);
+		return copy_ini_value_as_string(&values->tcp4.addr, value);
 	}
 
 	if (SECTION_KEY_MATCH(key, "port")) {
-		return parse_decimal_u16(value, &values->tcp.port);
+		return parse_decimal_u16(value, &values->tcp4.port);
 	}
 
 	return 0;
@@ -369,8 +334,8 @@ static int ini_key_value_handler(void *udata, const char *section,
 		.handle_key = parse_tcp6_section_key,
 		.defined = &context->has_tcp6_section},
 	    {.name = INI_TCP_SECTION_NAME,
-		.handle_key = parse_tcp_section_key,
-		.defined = &context->has_tcp_section},
+		.handle_key = parse_tcp4_section_key,
+		.defined = &context->has_tcp4_section},
 	    {.name = INI_SERVER_IPC_SECTION_NAME,
 		.handle_key = parse_ipc_section_key,
 		.defined = &context->has_ipc_section},

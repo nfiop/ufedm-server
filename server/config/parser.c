@@ -300,7 +300,7 @@ errno_t parse_config_file(const char *path, struct server_context *context)
 		goto exit;
 
 	context->has_tcp6_transport = parsing_context.has_tcp6_section;
-	context->has_tcp_transport = parsing_context.has_tcp_section;
+	context->has_tcp4_transport = parsing_context.has_tcp4_section;
 	context->has_unix_transport = parsing_context.has_ipc_section;
 
 exit:

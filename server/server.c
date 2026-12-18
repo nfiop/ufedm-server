@@ -25,13 +25,18 @@
 #include "server/signal_handler.h"
 
 #include "common/logger.h"
+#include "common/uv_errno.h"
 
 #define MAX_BODY (1024 * 1024)
 
-static uv_loop_t s_loop;
-static uv_async_t s_stop_async;
 static pthread_t s_worker;
-static uv_tcp_t s_server;
+static uv_loop_t *s_loop;
+static uv_tcp_t s_tcp4_server;
+static uv_tcp_t s_tcp6_server;
+static uv_pipe_t s_unix_server;
+static bool s_server_unix_initialized = false;
+static bool s_server_tcp4_initialized = false;
+static bool s_server_tcp6_initialized = false;
 
 typedef struct client client_t;
 typedef struct request request_t;
@@ -56,8 +61,18 @@ struct response_context {
 	response_context_t *next;
 };
 
+enum client_conn_type {
+	CLIENT_CONN_TYPE_TCP,
+	CLIENT_CONN_TYPE_PIPE,
+};
+
 struct client {
-	uv_tcp_t tcp;
+	enum client_conn_type conn_type;
+	union {
+		uv_tcp_t tcp;
+		uv_pipe_t pipe;
+	};
+
 	nghttp2_session *session;
 
 	int closing;
@@ -79,13 +94,14 @@ typedef struct {
 
 static void maybe_free_client(client_t *c)
 {
+	response_context_t *r;
 	if (!c->tcp_closed || c->jobs != 0)
 		return;
 
 	if (c->session)
 		nghttp2_session_del(c->session);
 
-	response_context_t *r = c->responses;
+	r = c->responses;
 
 	while (r) {
 		response_context_t *next = r->next;
@@ -107,14 +123,16 @@ static void on_tcp_closed(uv_handle_t *handle)
 
 static void close_client(client_t *c)
 {
+	uv_stream_t *s;
 	if (c->closing)
 		return;
 
 	c->closing = 1;
 
-	uv_read_stop((uv_stream_t *)&c->tcp);
-
-	uv_close((uv_handle_t *)&c->tcp, on_tcp_closed);
+	s = (c->conn_type == CLIENT_CONN_TYPE_TCP) ? (uv_stream_t *)&c->tcp
+						   : (uv_stream_t *)&c->pipe;
+	uv_read_stop((uv_stream_t *)s);
+	uv_close((uv_handle_t *)s, on_tcp_closed);
 }
 
 static void free_request(request_t *r)
@@ -167,16 +185,20 @@ static void on_write_done(uv_write_t *req, int status)
 
 static void flush_http2(client_t *c)
 {
+	int rv;
+	uv_stream_t *s;
+	const uint8_t *data;
+	write_request_t *wr;
+	nghttp2_ssize len;
+
 	if (c->closing)
 		return;
 
-	const uint8_t *data;
-
-	nghttp2_ssize len;
+	s = (c->conn_type == CLIENT_CONN_TYPE_TCP) ? (uv_stream_t *)&c->tcp
+						   : (uv_stream_t *)&c->pipe;
 
 	while ((len = nghttp2_session_mem_send2(c->session, &data)) > 0) {
-
-		write_request_t *wr = calloc(1, sizeof(*wr));
+		wr = calloc(1, sizeof(*wr));
 
 		if (!wr) {
 			close_client(c);
@@ -195,9 +217,7 @@ static void flush_http2(client_t *c)
 
 		uv_buf_t buf = uv_buf_init(wr->data, (unsigned int)len);
 
-		int rv = uv_write(
-		    &wr->req, (uv_stream_t *)&c->tcp, &buf, 1, on_write_done);
-
+		rv = uv_write(&wr->req, s, &buf, 1, on_write_done);
 		if (rv < 0) {
 			free(wr->data);
 			free(wr);
@@ -348,7 +368,7 @@ static void dispatch_request(client_t *c, request_t *r)
 
 	c->jobs++;
 
-	rv = uv_queue_work(&s_loop, &job->work, do_work, after_work);
+	rv = uv_queue_work(s_loop, &job->work, do_work, after_work);
 
 	if (rv < 0) {
 		c->jobs--;
@@ -500,7 +520,7 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf)
 	free(buf->base);
 }
 
-static void on_connection(uv_stream_t *server, int status)
+static void on_tcp_connection(uv_stream_t *server, int status)
 {
 	int rv;
 	client_t *c;
@@ -513,9 +533,13 @@ static void on_connection(uv_stream_t *server, int status)
 	if (!c)
 		return;
 
-	uv_tcp_init(server->loop, &c->tcp);
+	if (uv_tcp_init(server->loop, &c->tcp) < 0) {
+		free(c);
+		return;
+	}
 
 	c->tcp.data = c;
+	c->conn_type = CLIENT_CONN_TYPE_TCP;
 
 	if (uv_accept(server, (uv_stream_t *)&c->tcp) < 0) {
 		close_client(c);
@@ -554,6 +578,64 @@ static void on_connection(uv_stream_t *server, int status)
 	flush_http2(c);
 }
 
+static void on_ipc_connection(uv_stream_t *server, int status)
+{
+	int rv;
+	client_t *c;
+	nghttp2_session_callbacks *callbacks;
+
+	if (status < 0)
+		return;
+
+	c = calloc(1, sizeof(*c));
+	if (!c)
+		return;
+
+	if (uv_pipe_init(server->loop, &c->pipe, 0) < 0) {
+		free(c);
+		return;
+	}
+
+	c->pipe.data = c;
+	c->conn_type = CLIENT_CONN_TYPE_PIPE;
+
+	if (uv_accept(server, (uv_stream_t *)&c->pipe) < 0) {
+		close_client(c);
+		return;
+	}
+
+	nghttp2_session_callbacks_new(&callbacks);
+
+	nghttp2_session_callbacks_set_on_begin_headers_callback(
+	    callbacks, on_begin_headers);
+
+	nghttp2_session_callbacks_set_on_header_callback(callbacks, on_header);
+
+	nghttp2_session_callbacks_set_on_data_chunk_recv_callback(
+	    callbacks, on_data_chunk_recv);
+
+	nghttp2_session_callbacks_set_on_frame_recv_callback(
+	    callbacks, on_frame_recv);
+
+	nghttp2_session_callbacks_set_on_stream_close_callback(
+	    callbacks, on_stream_close);
+
+	rv = nghttp2_session_server_new(&c->session, callbacks, c);
+
+	nghttp2_session_callbacks_del(callbacks);
+
+	if (rv != 0) {
+		close_client(c);
+		return;
+	}
+
+	nghttp2_submit_settings(c->session, NGHTTP2_FLAG_NONE, NULL, 0);
+
+	uv_read_start((uv_stream_t *)&c->pipe, alloc_buffer, on_read);
+
+	flush_http2(c);
+}
+
 static void close_tcp_callback(uv_handle_t *handle)
 {
 	UNUSED(handle);
@@ -562,15 +644,21 @@ static void close_tcp_callback(uv_handle_t *handle)
 static void stop_callback(uv_async_t *handle)
 {
 	LOG_REGULAR("Stopping server!\n");
-	uv_close((uv_handle_t *)&s_server, close_tcp_callback);
+	if (s_server_tcp4_initialized)
+		uv_close((uv_handle_t *)&s_tcp4_server, close_tcp_callback);
+	if (s_server_tcp6_initialized)
+		uv_close((uv_handle_t *)&s_tcp6_server, close_tcp_callback);
+	if (s_server_unix_initialized)
+		uv_close((uv_handle_t *)&s_unix_server, close_tcp_callback);
+
 	uv_close((uv_handle_t *)handle, NULL);
-	uv_stop(&s_loop);
+	uv_stop(s_loop);
 }
 
-void server_exit(void)
+void server_exit(uv_async_t *stop_async)
 {
 	// Request event loop shutdown
-	uv_async_send(&s_stop_async);
+	uv_async_send(stop_async);
 
 	// Wait for thread to finish
 	pthread_join(s_worker, NULL);
@@ -586,52 +674,192 @@ static void *loop_thread(void *arg)
 	 */
 
 	UNUSED(arg);
-	uv_run(&s_loop, UV_RUN_DEFAULT);
+	uv_run(s_loop, UV_RUN_DEFAULT);
 
 	/* Close everything elegantly (we are handling the close of the TCP
 	 * server gracefully as well).
 	 */
-	uv_run(&s_loop, UV_RUN_DEFAULT);
-	uv_loop_close(&s_loop);
+	uv_run(s_loop, UV_RUN_DEFAULT);
+	uv_loop_close(s_loop);
 
 	return NULL;
 }
 
-static int create_server(const struct server_context *context)
+static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
+    const struct server_context *context)
 {
-	uv_loop_init(&s_loop);
-
-	uv_tcp_init(&s_loop, &s_server);
-
+	int uv_ret;
+	errno_t rc;
 	struct sockaddr_in addr;
+	struct sockaddr_in6 addr6;
 
-	uv_ip4_addr("0.0.0.0", context->values.tcp.port, &addr);
+	assert(ip_type == TCP_IP_TYPE_V4 || ip_type == TCP_IP_TYPE_V6);
+	if (ip_type == TCP_IP_TYPE_V6)
+		assert(context->has_tcp6_transport == true);
+	if (ip_type == TCP_IP_TYPE_V4)
+		assert(context->has_tcp4_transport == true);
 
-	uv_tcp_bind(&s_server, (const struct sockaddr *)&addr, 0);
-
-	int rv = uv_listen((uv_stream_t *)&s_server, 128, on_connection);
-
-	if (rv != 0) {
-		LOG_ERROR("Listen failed: %s\n", uv_strerror(rv));
-		return -EIO;
+	if (ip_type == TCP_IP_TYPE_V4) {
+		uv_ret = uv_ip4_addr(context->values.tcp4.addr,
+		    context->values.tcp4.port, &addr);
+		if (uv_ret != 0) {
+			LOG_ERROR(
+			    "uv_ip4_addr failed: %s\n", uv_strerror(uv_ret));
+			rc = -uv_errno_to_posix_errno(uv_ret);
+			goto exit;
+		}
+	} else {
+		uv_ret = uv_ip6_addr(context->values.tcp6.addr,
+		    context->values.tcp6.port, &addr6);
+		if (uv_ret != 0) {
+			LOG_ERROR(
+			    "uv_ip6_addr failed: %s\n", uv_strerror(uv_ret));
+			rc = -uv_errno_to_posix_errno(uv_ret);
+			goto exit;
+		}
 	}
 
-	uv_async_init(&s_loop, &s_stop_async, stop_callback);
+	if (ip_type == TCP_IP_TYPE_V4)
+		uv_ret = uv_tcp_init(loop, &s_tcp4_server);
+	else
+		uv_ret = uv_tcp_init(loop, &s_tcp6_server);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_tcp_init failed: %s\n", uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto exit;
+	}
 
-	pthread_create(&s_worker, NULL, loop_thread, NULL);
+	if (ip_type == TCP_IP_TYPE_V4)
+		uv_ret = uv_tcp_bind(
+		    &s_tcp4_server, (const struct sockaddr *)&addr, 0);
+	else
+		uv_ret = uv_tcp_bind(&s_tcp6_server,
+		    (const struct sockaddr *)&addr6, UV_TCP_IPV6ONLY);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_tcp_bind failed: %s\n", uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto close_tcp;
+	}
+
+	if (ip_type == TCP_IP_TYPE_V4)
+		uv_ret = uv_listen(
+		    (uv_stream_t *)&s_tcp4_server, 128, on_tcp_connection);
+	else
+		uv_ret = uv_listen(
+		    (uv_stream_t *)&s_tcp6_server, 128, on_tcp_connection);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_listen failed: %s\n", uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto close_tcp;
+	}
+
 	return 0;
+close_tcp:
+	if (ip_type == TCP_IP_TYPE_V4)
+		uv_close((uv_handle_t *)&s_tcp4_server, NULL);
+	else
+		uv_close((uv_handle_t *)&s_tcp6_server, NULL);
+exit:
+	return rc;
+}
+
+static errno_t create_unix_server(
+    uv_loop_t *loop, const struct server_context *context)
+{
+	int uv_ret;
+
+	uv_ret = uv_pipe_init(loop, &s_unix_server, 0);
+	if (uv_ret != 0)
+		goto exit;
+
+	uv_ret = uv_pipe_bind(&s_unix_server, context->values.ipc.path);
+	if (uv_ret != 0)
+		goto fail;
+
+	uv_ret =
+	    uv_listen((uv_stream_t *)&s_unix_server, 128, on_ipc_connection);
+	if (uv_ret != 0)
+		goto fail;
+
+	return 0;
+fail:
+	uv_close((uv_handle_t *)&s_unix_server, NULL);
+exit:
+	return -uv_errno_to_posix_errno(uv_ret);
 }
 
 errno_t server_main(const struct server_context *context)
 {
+	int uv_ret;
 	errno_t rc;
 	volatile sig_atomic_t exit_flag;
+	uv_loop_t loop;
+	uv_async_t stop_async;
+
+	if (!(context->has_tcp4_transport || context->has_tcp4_transport ||
+		context->has_unix_transport)) {
+		LOG_ERROR("No server will be initialized\n");
+		rc = -EINVAL;
+		goto exit;
+	}
 
 	register_signal_interrupt_handler(&exit_flag);
 
-	rc = create_server(context);
-	if (rc < 0) {
-		return rc;
+	uv_ret = uv_loop_init(&loop);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_loop_init failed: %s\n", uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto exit;
+	}
+
+	/* Other callbacks might need this loop */
+	s_loop = &loop;
+
+	uv_ret = uv_async_init(&loop, &stop_async, stop_callback);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_async_init failed: %s\n", uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto close_loop;
+	}
+
+	if (context->has_tcp6_transport) {
+		rc = create_tcp_server(&loop, TCP_IP_TYPE_V6, context);
+		if (rc < 0) {
+			LOG_ERROR(
+			    "create_tcp_server failed: %s\n", strerror(-rc));
+			goto destroy_async_stop;
+		}
+
+		s_server_tcp6_initialized = true;
+	}
+
+	if (context->has_tcp4_transport) {
+		rc = create_tcp_server(&loop, TCP_IP_TYPE_V4, context);
+		if (rc < 0) {
+			LOG_ERROR(
+			    "create_tcp_server failed: %s\n", strerror(-rc));
+			goto destroy_tcp6_server;
+		}
+
+		s_server_tcp4_initialized = true;
+	}
+
+	if (context->has_unix_transport) {
+		rc = create_unix_server(&loop, context);
+		if (rc < 0) {
+			LOG_ERROR(
+			    "create_unix_server failed: %s\n", strerror(-rc));
+			goto destroy_tcp4_server;
+		}
+
+		s_server_unix_initialized = true;
+	}
+
+	rc = pthread_create(&s_worker, NULL, loop_thread, NULL);
+	if (rc != 0) {
+		LOG_ERROR("Thread creation failed: %s\n", strerror(errno));
+		rc = -errno;
+		goto destroy_unix_server;
 	}
 
 	exit_flag = 0;
@@ -642,7 +870,23 @@ errno_t server_main(const struct server_context *context)
 		sleep(1);
 	}
 
-	server_exit();
-
+	server_exit(&stop_async);
 	return 0;
+
+destroy_unix_server:
+	if (s_server_unix_initialized)
+		uv_close((uv_handle_t *)&s_unix_server, NULL);
+destroy_tcp4_server:
+	if (s_server_tcp4_initialized)
+		uv_close((uv_handle_t *)&s_tcp4_server, NULL);
+destroy_tcp6_server:
+	if (s_server_tcp6_initialized)
+		uv_close((uv_handle_t *)&s_tcp6_server, NULL);
+	uv_run(&loop, UV_RUN_NOWAIT);
+destroy_async_stop:
+	uv_close((uv_handle_t *)&stop_async, NULL);
+close_loop:
+	uv_loop_close(&loop);
+exit:
+	return rc;
 }

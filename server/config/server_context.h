@@ -22,13 +22,13 @@
 #include "common/nand.h"
 #include "common/types.h"
 
-struct tcp6_transport {
-	struct in6_addr addr;
-	uint16_t port;
-};
+typedef enum tcp_ip_type {
+	TCP_IP_TYPE_V4,
+	TCP_IP_TYPE_V6,
+} tcp_ip_type_t;
 
 struct tcp_transport {
-	struct in_addr addr;
+	char *addr;
 	uint16_t port;
 };
 
@@ -95,8 +95,8 @@ enum demo_nand_geometry_mode {
 };
 
 struct server_configuration_values {
-	struct tcp6_transport tcp6;
-	struct tcp_transport tcp;
+	struct tcp_transport tcp4;
+	struct tcp_transport tcp6;
 	struct unix_socket ipc;
 	struct platform_description platform;
 	struct nand_usb_dev_filter usb_filter;
@@ -114,7 +114,7 @@ struct server_context {
 	enum server_platform_mode platform_mode;
 
 	bool has_tcp6_transport;
-	bool has_tcp_transport;
+	bool has_tcp4_transport;
 	bool has_unix_transport;
 
 	/* Only valid if we are in demo mode */
