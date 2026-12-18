@@ -9,6 +9,7 @@
 #include "ufedmd-common/macros.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -235,6 +236,37 @@ void platform_base_destroy(struct platform *platform)
 	pthread_rwlock_destroy(&platform->bus_adapters_lock);
 }
 
+static void platform_os_env_details_init(struct platform *platform)
+{
+#if defined(_WIN32)
+	platform->os_name = "Microsoft Windows";
+#elif defined(__linux__)
+	platform->os_name = "Linux";
+#else
+#error "Unsupported platform: provide a platform implementation"
+#endif
+
+#if defined(_M_X64) || defined(__x86_64__)
+	platform->cpu_arch_name = "x86-64";
+#elif defined(_M_IX86) || defined(__i386__)
+	platform->cpu_arch_name = "i686";
+#elif defined(_M_ARM64) || defined(__aarch64__)
+	platform->cpu_arch_name = "aarch64";
+#elif defined(_M_ARM) || defined(__arm__)
+	platform->cpu_arch_name = "aarch32";
+#else
+#error "Unsupported CPU architecture"
+#endif
+
+#if INTPTR_MAX == INT64_MAX
+	platform->os_bitness = 64;
+#elif INTPTR_MAX == INT32_MAX
+	platform->os_bitness = 32;
+#else
+#error "Unknown pointer size"
+#endif
+}
+
 errno_t platform_base_init(
     struct platform *platform, char *name, const struct platform_io_ops *ops)
 {
@@ -261,6 +293,7 @@ errno_t platform_base_init(
 		goto free_name;
 	}
 
+	platform_os_env_details_init(platform);
 	platform->io_ops = ops;
 	return 0;
 

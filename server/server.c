@@ -23,6 +23,7 @@
 #include "ufedmd-common/macros.h"
 
 #include "config/server_context.h"
+#include "server/platform/platform.h"
 #include "server/protocol.h"
 #include "server/signal_handler.h"
 
@@ -59,7 +60,7 @@ struct request {
 struct response_context {
 	int32_t stream_id;
 
-	char *body;
+	char8_t *body;
 	size_t body_len;
 	size_t offset;
 
@@ -127,7 +128,7 @@ typedef struct {
 	request_t *request;
 
 	unsigned http_response_code;
-	char *result;
+	char8_t *result;
 	size_t result_len;
 } job_t;
 
@@ -248,7 +249,7 @@ static void flush_http2(client_t *c)
 
 /* Response submission (EVENT LOOP ONLY) */
 static void submit_response(client_t *c, int32_t stream_id,
-    unsigned http_res_code, char *body, size_t body_len)
+    unsigned http_res_code, char8_t *body, size_t body_len)
 {
 	response_context_t *r;
 	uint8_t status_name[] = ":status";
@@ -317,8 +318,11 @@ static int on_stream_close(nghttp2_session *session, int32_t stream_id,
 	return 0;
 }
 
-typedef int (*cmd_parse_t)(
+typedef int (*cmd_parse_func_t)(
     struct imnand_request *r, size_t parameter_idx, const char *parameter);
+
+typedef http_res_code_t (*cmd_work_func_t)(
+    request_t *r, char8_t **buf, size_t *buf_size);
 
 #define REMAINING_PARAMETERS(__params_count, __current_idx)                    \
 	(__params_count - 1 - __current_idx)
@@ -418,6 +422,53 @@ static int imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id(
 	return 0;
 }
 
+static http_res_code_t ping_cmd(request_t *r, char8_t **buf, size_t *buf_size)
+{
+	char8_t *tmp_buf;
+	static const char server_signature[] = "ufedm-server 0.0.1\n";
+	if (r->body_len != 0)
+		return -EINVAL;
+
+	tmp_buf = (char8_t *)strdup(server_signature);
+	if (!tmp_buf)
+		return HTTP2_RES_CODE_INTERNAL_ERROR;
+	*buf = tmp_buf;
+	*buf_size = sizeof(server_signature);
+	return HTTP2_RES_CODE_OK;
+}
+
+static http_res_code_t query_platform_cmd(
+    request_t *r, char8_t **buf, size_t *buf_size)
+{
+	int formatted_len;
+	char tmp_buf[MAX_NAME_LEN];
+
+	if (r->body_len != 0)
+		return -EINVAL;
+
+	formatted_len = snprintf(tmp_buf, sizeof(tmp_buf), "%s %s %zu-bit\n",
+	    GLOBAL_PLATFORM_FIELD(os_name),
+	    GLOBAL_PLATFORM_FIELD(cpu_arch_name),
+	    GLOBAL_PLATFORM_FIELD(os_bitness));
+	if (formatted_len < 0)
+		return HTTP2_RES_CODE_INTERNAL_ERROR;
+
+	*buf = (char8_t *)strdup(tmp_buf);
+	if (!*buf)
+		return HTTP2_RES_CODE_INTERNAL_ERROR;
+	*buf_size = formatted_len;
+	return HTTP2_RES_CODE_OK;
+}
+
+static http_res_code_t not_implemented_cmd(
+    request_t *r, char8_t **buf, size_t *buf_size)
+{
+	UNUSED(r);
+	UNUSED(buf);
+	UNUSED(buf_size);
+	return HTTP2_RES_CODE_NOT_IMPLEMENTED;
+}
+
 #define PARSER_KEY_MATCH(__key, __name) (strcmp(__key, __name) == 0)
 
 #define TRY_MATCH_CMD_KEY(__cmdp, __key_value, __name, __key)                  \
@@ -456,28 +507,53 @@ static bool parse_cmd_in_path(const char *path, enum imnand_protocol_cmd *cmdp)
 	return false;
 }
 
+struct cmd_parser {
+	cmd_parse_func_t parse;
+	cmd_work_func_t cmd;
+};
+
+static struct cmd_parser cmds[__IMNAND_PROTOCOL_LAST_INDEX] = {
+    /* IMNAND_PROTOCOL_CMD_PING */
+    {NULL, ping_cmd},
+    /* IMNAND_PROTOCOL_CMD_QUERY_PLATFORM */
+    {NULL, query_platform_cmd},
+    /* IMNAND_PROTOCOL_CMD_QUERY_DEVICES */
+    {NULL, not_implemented_cmd},
+    /* IMNAND_PROTOCOL_CMD_QUERY_DRIVERS */
+    {NULL, not_implemented_cmd},
+
+    /* IMNAND_PROTOCOL_CMD_QUERY_DEVICE */
+    {imnand_protocol_cmd_with_bus_locator, not_implemented_cmd},
+    /* IMNAND_PROTOCOL_CMD_LOAD_MTD_CONFIGURATION */
+    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+    /* IMNAND_PROTOCOL_CMD_UNLOAD_MTD_CONFIGURATION */
+    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+    /* IMNAND_PROTOCOL_CMD_RELOAD_MTD_CONFIGURATION */
+    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+    /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_ALL_BLOCKS */
+    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+
+    /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_BLOCK */
+    {imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+	not_implemented_cmd},
+
+    /* IMNAND_PROTOCOL_CMD_WRITE_DEVICE_PAGE */
+    {imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+	not_implemented_cmd},
+
+    /* IMNAND_PROTOCOL_CMD_READ_DEVICE_PAGE */
+    {imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+	not_implemented_cmd},
+};
+
 static http_res_code_t parse_path(request_t *r)
 {
 	int parser_rc;
 	char *saveptr = NULL;
 	size_t parameter_idx;
-	cmd_parse_t cmd_parse;
+	cmd_parse_func_t cmd_parse;
 
 	char *token = strtok_r(r->path, "/", &saveptr);
-	cmd_parse_t parsers[__IMNAND_PROTOCOL_LAST_INDEX] = {
-	    NULL, // IMNAND_PROTOCOL_CMD_PING = 0,
-	    NULL, // IMNAND_PROTOCOL_CMD_QUERY_PLATFORM = 1,
-	    NULL, // IMNAND_PROTOCOL_CMD_QUERY_DEVICES = 2,
-	    NULL, // IMNAND_PROTOCOL_CMD_QUERY_DRIVERS = 3,
-	    imnand_protocol_cmd_with_bus_locator,
-	    imnand_protocol_cmd_with_bus_locator_and_uuid,
-	    imnand_protocol_cmd_with_bus_locator_and_uuid,
-	    imnand_protocol_cmd_with_bus_locator_and_uuid,
-	    imnand_protocol_cmd_with_bus_locator_and_uuid,
-	    imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
-	    imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
-	    imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
-	};
 
 	if (!token) {
 		return HTTP2_RES_CODE_NOT_FOUND;
@@ -487,7 +563,7 @@ static http_res_code_t parse_path(request_t *r)
 		return HTTP2_RES_CODE_NOT_FOUND;
 	}
 
-	cmd_parse = parsers[(unsigned)r->request_details.cmd];
+	cmd_parse = cmds[(unsigned)r->request_details.cmd].parse;
 
 	/* Get to the first parameter */
 	token = strtok_r(NULL, "/", &saveptr);
@@ -521,47 +597,80 @@ static http_res_code_t parse_path(request_t *r)
 	return cmd_parse ? HTTP2_RES_CODE_BAD_REQUEST : HTTP2_RES_CODE_OK;
 }
 
-static bool job_has_been_declined_with_error(job_t *job)
+static const char *internal_error_str = "Internal Error\n";
+
+static void decline_job_with_error_response(
+    job_t *job, http_res_code_t res_code)
 {
 	char buffer[2048];
+	int formatted_len = 0;
+	request_t *r = job->request;
+
+	assert(res_code != HTTP2_RES_CODE_OK);
+	if (res_code == HTTP2_RES_CODE_NOT_FOUND) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "404 Not Found\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+	} else if (res_code == HTTP2_RES_CODE_INTERNAL_ERROR) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "500 Internal Server Error\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+	} else if (res_code == HTTP2_RES_CODE_NOT_IMPLEMENTED) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "501 Not Implemented\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+	} else if (res_code == HTTP2_RES_CODE_BAD_REQUEST) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "400 Bad Request\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+	} else if (res_code == HTTP2_RES_CODE_METHOD_NOT_ALLOWED) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "405 Method Not Allowed\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+	} else {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "%u (Unspecified HTTP error?)\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    res_code, r->method, r->raw_path, r->body_len);
+	}
+
+	if (formatted_len < 0) {
+		job->result = (char8_t *)strdup(internal_error_str);
+		job->result_len = job->result ? sizeof(internal_error_str) : 0;
+		job->http_response_code = HTTP2_RES_CODE_INTERNAL_ERROR;
+		return;
+	}
+
+	job->result = (char8_t *)strdup(buffer);
+	job->result_len = job->result ? formatted_len : 0;
+	job->http_response_code = res_code;
+}
+
+static bool job_has_been_declined_with_uri_parse_error(job_t *job)
+{
 	http_res_code_t res_code;
 	request_t *r = job->request;
 
 	res_code = parse_path(r);
 	if (res_code != HTTP2_RES_CODE_OK) {
-		if (res_code == HTTP2_RES_CODE_NOT_FOUND) {
-			snprintf(buffer, sizeof(buffer),
-			    "404 Not Found\n"
-			    "Method: %s\n"
-			    "Path: %s\n"
-			    "Body size: %zu\n",
-			    r->method, r->raw_path, r->body_len);
-		} else if (res_code == HTTP2_RES_CODE_BAD_REQUEST) {
-			snprintf(buffer, sizeof(buffer),
-			    "400 Bad Request\n"
-			    "Method: %s\n"
-			    "Path: %s\n"
-			    "Body size: %zu\n",
-			    r->method, r->raw_path, r->body_len);
-		} else if (res_code == HTTP2_RES_CODE_METHOD_NOT_ALLOWED) {
-			snprintf(buffer, sizeof(buffer),
-			    "405 Method Not Allowed\n"
-			    "Method: %s\n"
-			    "Path: %s\n"
-			    "Body size: %zu\n",
-			    r->method, r->raw_path, r->body_len);
-		} else {
-			snprintf(buffer, sizeof(buffer),
-			    "%u (Unspecified HTTP error?)\n"
-			    "Method: %s\n"
-			    "Path: %s\n"
-			    "Body size: %zu\n",
-			    res_code, r->method, r->raw_path, r->body_len);
-		}
-
-		job->result = strdup(buffer);
-		job->result_len = job->result ? strlen(job->result) : 0;
-		job->http_response_code = res_code;
+		decline_job_with_error_response(job, res_code);
 		return true;
 	}
 
@@ -574,25 +683,29 @@ static bool job_has_been_declined_with_error(job_t *job)
  */
 static void do_work(uv_work_t *work)
 {
-	char buffer[2048];
+	char8_t *out_buffer;
+	size_t out_buf_size;
 	job_t *job = (job_t *)work->data;
+	cmd_work_func_t cmd_work_func;
+	http_res_code_t http_res_code;
 	request_t *r;
 
-	if (job_has_been_declined_with_error(job))
+	if (job_has_been_declined_with_uri_parse_error(job))
 		return;
 
 	r = job->request;
+	cmd_work_func = cmds[(unsigned)r->request_details.cmd].cmd;
+	assert(cmd_work_func != NULL);
 
-	snprintf(buffer, sizeof(buffer),
-	    "Hello from worker thread!\n"
-	    "Method: %s\n"
-	    "Path: %s\n"
-	    "Body size: %zu\n",
-	    r->method, r->raw_path, r->body_len);
+	http_res_code = cmd_work_func(r, &out_buffer, &out_buf_size);
+	if (http_res_code != HTTP2_RES_CODE_OK) {
+		decline_job_with_error_response(job, http_res_code);
+		return;
+	}
 
-	job->result = strdup(buffer);
-	job->result_len = job->result ? strlen(job->result) : 0;
-	job->http_response_code = 200;
+	job->result = out_buffer;
+	job->result_len = out_buf_size;
+	job->http_response_code = HTTP2_RES_CODE_OK;
 }
 
 /*

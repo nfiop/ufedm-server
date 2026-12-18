@@ -210,8 +210,14 @@ struct platform_io_ops {
 };
 
 struct platform {
-	/* On Windows - WinUSB, on Linux - just Linux */
 	char *name;
+
+	/* Windows, Linux, etc */
+	char *os_name;
+	/* Either 32 or 64 bit */
+	size_t os_bitness;
+	/* x86-64, arm64, riscv, etc */
+	char *cpu_arch_name;
 
 	/* Hashmap of NAND device adapters, specifically a hashmap to handle
 	 * hotplug cases of USB adapters, for example.
@@ -229,6 +235,7 @@ struct platform {
 };
 
 extern struct platform g_platform;
+#define GLOBAL_PLATFORM_FIELD(__name) (g_platform.__name)
 
 void platform_base_destroy(struct platform *platform);
 
