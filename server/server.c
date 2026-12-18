@@ -326,13 +326,14 @@ typedef int (*cmd_parse_t)(
 static int imnand_protocol_cmd_with_bus_locator(
     struct imnand_request *r, size_t parameter_idx, const char *parameter)
 {
+	static size_t params_count = 2;
 	if (parameter_idx == 0) {
 		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
 		    0)
 			return -1;
 		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
-		return REMAINING_PARAMETERS(2, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 1) {
@@ -341,7 +342,7 @@ static int imnand_protocol_cmd_with_bus_locator(
 			return -1;
 		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
-		return REMAINING_PARAMETERS(2, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	return 0;
@@ -350,13 +351,14 @@ static int imnand_protocol_cmd_with_bus_locator(
 static int imnand_protocol_cmd_with_bus_locator_and_uuid(
     struct imnand_request *r, size_t parameter_idx, const char *parameter)
 {
+	static size_t params_count = 3;
 	if (parameter_idx == 0) {
 		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
 		    0)
 			return -1;
 		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
-		return REMAINING_PARAMETERS(3, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 1) {
@@ -365,14 +367,14 @@ static int imnand_protocol_cmd_with_bus_locator_and_uuid(
 			return -1;
 		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
-		return REMAINING_PARAMETERS(3, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 2) {
 		if (string_to_uuid_v4(
 			parameter, strlen(parameter), &r->dev_uuid) < 0)
 			return -1;
-		return REMAINING_PARAMETERS(3, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	return 0;
@@ -381,13 +383,14 @@ static int imnand_protocol_cmd_with_bus_locator_and_uuid(
 static int imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id(
     struct imnand_request *r, size_t parameter_idx, const char *parameter)
 {
+	static size_t params_count = 4;
 	if (parameter_idx == 0) {
 		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
 		    0)
 			return -1;
 		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
-		return REMAINING_PARAMETERS(4, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 1) {
@@ -396,20 +399,20 @@ static int imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id(
 			return -1;
 		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
-		return REMAINING_PARAMETERS(4, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 2) {
 		if (string_to_uuid_v4(
 			parameter, strlen(parameter), &r->dev_uuid) < 0)
 			return -1;
-		return REMAINING_PARAMETERS(4, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 3) {
 		if (parse_decimal_u64(parameter, &r->index) < 0)
 			return -1;
-		return REMAINING_PARAMETERS(4, parameter_idx);
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	return 0;
