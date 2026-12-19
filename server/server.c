@@ -47,6 +47,12 @@
 #define WRITE_COALESCE_SIZE (16 * 1024)
 #define WRITE_QUEUE_HIGH_WATERMARK (256 * 1024)
 
+/*
+ * When a new connection can't be set up (out of memory), it stays queued and
+ * accepting it is retried after this long.
+ */
+#define ACCEPT_RETRY_MS 100
+
 /* How long connections get to finish their requests on shutdown. */
 #define SHUTDOWN_GRACE_MS 2000
 
@@ -75,6 +81,17 @@ static uv_signal_t s_sigint;
 static uv_signal_t s_sigterm;
 static bool s_sigint_initialized = false;
 static bool s_sigterm_initialized = false;
+
+/*
+ * Set on a listener whose last connection wasn't accepted. libuv stops
+ * watching a listener until uv_accept() is called (and on Windows the
+ * connection waits for it), so it must be retried or the listener stalls.
+ */
+static bool s_tcp4_accept_pending = false;
+static bool s_tcp6_accept_pending = false;
+static bool s_unix_accept_pending = false;
+static uv_timer_t s_accept_retry_timer;
+static bool s_accept_retry_timer_initialized = false;
 
 static uv_timer_t s_shutdown_timer;
 static bool s_shutdown_timer_initialized = false;
@@ -847,8 +864,12 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf)
 	flush_http2(c);
 }
 
-/* For both the TCP and the UNIX socket listeners. */
-static void on_connection(uv_stream_t *server, int status)
+/*
+ * Accepts one connection from a listener (TCP or UNIX socket). Returns false
+ * when no client could be set up, without having called uv_accept(): the
+ * connection is still queued and the caller must retry later.
+ */
+static bool accept_client(uv_stream_t *server)
 {
 	int rv;
 	client_t *c;
@@ -857,14 +878,9 @@ static void on_connection(uv_stream_t *server, int status)
 		MAX_CONCURRENT_STREAMS_PER_CLIENT},
 	};
 
-	if (status < 0) {
-		LOG_ERROR("Incoming connection failed: %s\n", uv_strerror(status));
-		return;
-	}
-
 	c = zalloc_obj(c);
 	if (!c)
-		return;
+		return false;
 
 	if (server == (uv_stream_t *)&s_unix_server) {
 		c->conn_type = CLIENT_CONN_TYPE_PIPE;
@@ -876,7 +892,7 @@ static void on_connection(uv_stream_t *server, int status)
 
 	if (rv < 0) {
 		free(c);
-		return;
+		return false;
 	}
 
 	/* 1 is the initial value of the ref count (the handle's ref), 0 means
@@ -889,22 +905,24 @@ static void on_connection(uv_stream_t *server, int status)
 	/* From here on, close_client() does all the cleanup. */
 	rv = uv_accept(server, client_stream(c));
 	if (rv < 0) {
-		LOG_ERROR("uv_accept failed: %s\n", uv_strerror(rv));
+		/* EAGAIN: a retry found the connection already gone. */
+		if (rv != UV_EAGAIN)
+			LOG_ERROR("uv_accept failed: %s\n", uv_strerror(rv));
 		close_client(c);
-		return;
+		return true;
 	}
 
 	if (s_num_clients > MAX_CLIENTS) {
 		LOG_ERROR("Too many clients (%d), refusing connection\n",
 		    MAX_CLIENTS);
 		close_client(c);
-		return;
+		return true;
 	}
 
 	c->read_buf = malloc(READ_BUFFER_SIZE);
 	if (!c->read_buf) {
 		close_client(c);
-		return;
+		return true;
 	}
 
 	rv = nghttp2_session_server_new(&c->session, s_callbacks, c);
@@ -913,7 +931,7 @@ static void on_connection(uv_stream_t *server, int status)
 		    nghttp2_strerror(rv));
 		c->session = NULL;
 		close_client(c);
-		return;
+		return true;
 	}
 
 	rv = nghttp2_submit_settings(
@@ -922,17 +940,82 @@ static void on_connection(uv_stream_t *server, int status)
 		LOG_ERROR("nghttp2_submit_settings failed: %s\n",
 		    nghttp2_strerror(rv));
 		close_client(c);
-		return;
+		return true;
 	}
 
 	rv = uv_read_start(client_stream(c), alloc_buffer, on_read);
 	if (rv < 0) {
 		LOG_ERROR("uv_read_start failed: %s\n", uv_strerror(rv));
 		close_client(c);
-		return;
+		return true;
 	}
 
 	flush_http2(c);
+	return true;
+}
+
+static bool *accept_pending_flag(uv_stream_t *server)
+{
+	if (server == (uv_stream_t *)&s_tcp4_server)
+		return &s_tcp4_accept_pending;
+	if (server == (uv_stream_t *)&s_tcp6_server)
+		return &s_tcp6_accept_pending;
+	return &s_unix_accept_pending;
+}
+
+static void on_accept_retry(uv_timer_t *timer);
+
+static void schedule_accept_retry(uv_stream_t *server)
+{
+	int rv;
+
+	*accept_pending_flag(server) = true;
+
+	if (!s_accept_retry_timer_initialized ||
+	    uv_is_active((uv_handle_t *)&s_accept_retry_timer))
+		return;
+
+	LOG_ERROR("Can't set up a new connection (out of memory), retrying "
+		  "in %d ms\n",
+	    ACCEPT_RETRY_MS);
+	rv = uv_timer_start(
+	    &s_accept_retry_timer, on_accept_retry, ACCEPT_RETRY_MS, 0);
+	if (rv != 0)
+		LOG_ERROR("uv_timer_start failed: %s\n", uv_strerror(rv));
+}
+
+static void retry_accept(
+    uv_stream_t *server, bool listener_initialized, bool *pending)
+{
+	if (!listener_initialized || !*pending)
+		return;
+
+	*pending = false;
+	if (!accept_client(server))
+		schedule_accept_retry(server);
+}
+
+static void on_accept_retry(uv_timer_t *timer)
+{
+	UNUSED(timer);
+
+	retry_accept((uv_stream_t *)&s_tcp4_server, s_server_tcp4_initialized,
+	    &s_tcp4_accept_pending);
+	retry_accept((uv_stream_t *)&s_tcp6_server, s_server_tcp6_initialized,
+	    &s_tcp6_accept_pending);
+	retry_accept((uv_stream_t *)&s_unix_server, s_server_unix_initialized,
+	    &s_unix_accept_pending);
+}
+
+static void on_connection(uv_stream_t *server, int status)
+{
+	if (status < 0) {
+		LOG_ERROR("Incoming connection failed: %s\n", uv_strerror(status));
+		return;
+	}
+
+	if (!accept_client(server))
+		schedule_accept_retry(server);
 }
 
 static errno_t create_nghttp2_callbacks(void)
@@ -1040,6 +1123,8 @@ static void begin_shutdown(void)
 
 	close_signal_handlers();
 	close_listeners();
+	close_handle((uv_handle_t *)&s_accept_retry_timer,
+	    &s_accept_retry_timer_initialized);
 
 	/*
 	 * Tell every client to open no new streams. Requests in flight still
@@ -1306,6 +1391,7 @@ static void teardown_loop(uv_loop_t *loop)
 	s_sigint_initialized = false;
 	s_sigterm_initialized = false;
 	s_shutdown_timer_initialized = false;
+	s_accept_retry_timer_initialized = false;
 
 	uv_walk(loop, close_walk_cb, NULL);
 	uv_run(loop, UV_RUN_DEFAULT);
@@ -1361,6 +1447,14 @@ errno_t server_main(const struct server_context *context)
 	rc = start_signal_handlers(&loop);
 	if (rc < 0)
 		goto teardown;
+
+	uv_ret = uv_timer_init(&loop, &s_accept_retry_timer);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_timer_init failed: %s\n", uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto teardown;
+	}
+	s_accept_retry_timer_initialized = true;
 
 	if (context->has_tcp6_transport) {
 		rc = create_tcp_server(&loop, TCP_IP_TYPE_V6, context);
