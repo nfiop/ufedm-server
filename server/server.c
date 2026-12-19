@@ -746,6 +746,14 @@ errno_t server_main(const struct server_context *context)
 		goto exit;
 	}
 
+#ifndef _WIN32
+	/*
+	 * libuv doesn't ignore SIGPIPE: without this, writing to a peer that
+	 * has gone away kills the process.
+	 */
+	signal(SIGPIPE, SIG_IGN);
+#endif
+
 	register_signal_interrupt_handler(&exit_flag);
 
 	uv_ret = uv_loop_init(&loop);
