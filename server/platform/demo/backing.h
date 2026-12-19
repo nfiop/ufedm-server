@@ -12,12 +12,20 @@
 #include "common/fixed_list.h"
 #include "common/nand.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 struct emulated_nand_device_backing {
 	struct eraseblock_metadata *blocks;
 
 	/* Buffer for header+data+OOB for all pages*/
 	uint8_t *buffer;
 	size_t buf_total_size;
+
+#ifdef _WIN32
+	HANDLE mapping;
+#endif
 
 	/* Backing file, conforms to a certain format */
 	int backing_fd;

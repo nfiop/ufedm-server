@@ -15,9 +15,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// FIXME: Support mmap-file functionality on Windows as well
 #ifndef _WIN32
 #include <sys/mman.h>
+#else
+#include <windows.h>
+
+#include "common/win32_posix_errno.h"
+
 #endif
 
 errno_t demo_backing_heap_open(struct emulated_nand_device_backing *backing,
@@ -62,8 +66,58 @@ exit:
 	return rc;
 }
 
-// FIXME: Support mmap-file functionality on Windows as well
-#ifndef _WIN32
+#ifdef _WIN32
+errno_t win32_unmap_file(struct emulated_nand_device_backing *backing)
+{
+	if (!UnmapViewOfFile(backing->buffer)) {
+		return win32_to_errno(GetLastError());
+	}
+	CloseHandle(backing->mapping);
+
+	return 0;
+}
+
+errno_t win32_map_file(
+    struct emulated_nand_device_backing *backing, uint64_t mapped_size)
+{
+	errno_t rc;
+	HANDLE file = (HANDLE)_get_osfhandle(backing->backing_fd);
+
+	backing->mapping =
+	    CreateFileMappingA(file, NULL, PAGE_READWRITE, 0, 0, NULL);
+
+	if (!backing->mapping) {
+		rc = -win32_to_errno(GetLastError());
+		goto exit;
+	}
+
+	backing->buffer =
+	    MapViewOfFile(backing->mapping, FILE_MAP_WRITE, 0, 0, mapped_size);
+
+	if (!backing->buffer) {
+		rc = -win32_to_errno(GetLastError());
+		goto close_mapping;
+	}
+
+	return 0;
+close_mapping:
+	CloseHandle(backing->mapping);
+exit:
+	return rc;
+}
+#endif
+
+static void unmap_file(struct emulated_nand_device_backing *backing)
+{
+	errno_t rc;
+#ifndef _WIN32 /* POSIX munmap is available */
+	rc = munmap(backing->buffer, backing->buf_total_size);
+#else
+	rc = win32_unmap_file(backing);
+#endif
+	assert(!(rc < 0));
+}
+
 int demo_backing_file_open(const char *backing_file_path,
     struct emulated_nand_device_backing *backing,
     const struct nand_device_geometry *geometry,
@@ -132,21 +186,34 @@ int demo_backing_file_open(const char *backing_file_path,
 		}
 	}
 
+#ifndef _WIN32 /* POSIX mmap is available */
 	addr = mmap(NULL, nand_data_and_oob_total_size, PROT_READ | PROT_WRITE,
 	    MAP_SHARED, fd, 0);
-
 	if (addr == MAP_FAILED) {
 		rc = -errno;
 		goto free_eraseblocks;
 	}
+#else
+	rc = win32_map_file(backing, nand_data_and_oob_total_size);
+	if (rc < 0) {
+		goto free_eraseblocks;
+	}
+
+	addr = backing->buffer;
+#endif
 
 	if (new_file) {
 		memset(addr, 0xFF, nand_data_and_oob_total_size);
+#ifndef _WIN32 /* POSIX msync is available */
 		rc = msync(addr, nand_data_and_oob_total_size, MS_SYNC);
 		if (rc < 0) {
+			unmap_file(backing);
 			rc = -errno;
-			goto unmap_file;
+			goto free_eraseblocks;
 		}
+#else
+		FlushViewOfFile(addr, nand_data_and_oob_total_size);
+#endif
 	}
 
 	backing->backing_fd = fd;
@@ -154,8 +221,6 @@ int demo_backing_file_open(const char *backing_file_path,
 	backing->buf_total_size = nand_data_and_oob_total_size;
 
 	return 0;
-unmap_file:
-	munmap(addr->buffer, nand_data_and_oob_total_size);
 free_eraseblocks:
 	free(backing->blocks);
 close_fd:
@@ -166,11 +231,10 @@ exit:
 
 void demo_backing_file_close(struct emulated_nand_device_backing *backing)
 {
-	assert(!(munmap(backing->buffer, backing->buf_total_size) < 0));
-	close(backing->backing_fd);
+	unmap_file(backing);
 	free(backing->blocks);
+	close(backing->backing_fd);
 }
-#endif
 
 void demo_backing_heap_close(struct emulated_nand_device_backing *backing)
 {
