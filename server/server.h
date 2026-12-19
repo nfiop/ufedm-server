@@ -28,6 +28,14 @@ struct request {
 
 	char *body;
 	size_t body_len;
+	size_t body_cap;
+
+	/*
+	 * Non-zero when the request was rejected while being received (a
+	 * header too long, a body too large): it is answered with this status
+	 * code and never reaches a worker.
+	 */
+	unsigned reject_code;
 };
 
 typedef struct request request_t;

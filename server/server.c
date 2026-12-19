@@ -351,6 +351,15 @@ static void submit_error_response(
 	char8_t *body;
 
 	switch (http_res_code) {
+	case HTTP2_RES_CODE_BAD_REQUEST:
+		text = "400 Bad Request\n";
+		break;
+	case HTTP2_RES_CODE_PAYLOAD_TOO_LARGE:
+		text = "413 Payload Too Large\n";
+		break;
+	case HTTP2_RES_CODE_URI_TOO_LONG:
+		text = "414 URI Too Long\n";
+		break;
 	case HTTP2_RES_CODE_SERVICE_UNAVAILABLE:
 		text = "503 Service Unavailable\n";
 		break;
@@ -455,6 +464,18 @@ static void dispatch_request(client_t *c, request_t *r)
 	}
 }
 
+static void reject_request(request_t *r, unsigned http_res_code)
+{
+	if (!r->reject_code)
+		r->reject_code = http_res_code;
+
+	/* What was received so far won't be used. */
+	free(r->body);
+	r->body = NULL;
+	r->body_len = 0;
+	r->body_cap = 0;
+}
+
 static int on_begin_headers(
     nghttp2_session *session, const nghttp2_frame *frame, void *user_data)
 {
@@ -489,11 +510,20 @@ fail:
 	return NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
 }
 
+static bool header_is(const uint8_t *name, size_t namelen, const char *what)
+{
+	size_t len = strlen(what);
+
+	return namelen == len && memcmp(name, what, len) == 0;
+}
+
 static int on_header(nghttp2_session *session, const nghttp2_frame *frame,
     const uint8_t *name, size_t namelen, const uint8_t *value, size_t valuelen,
     uint8_t flags, void *user_data)
 {
-	size_t n;
+	char *new_body;
+	char cl_buf[24];
+	unsigned long long content_length;
 	request_t *r;
 	stream_ctx_t *s;
 
@@ -511,23 +541,52 @@ static int on_header(nghttp2_session *session, const nghttp2_frame *frame,
 
 	r = s->request;
 
-	if (namelen == 7 && memcmp(name, ":method", 7) == 0) {
-		n = valuelen < sizeof(r->method) - 1 ? valuelen
-						     : sizeof(r->method) - 1;
+	/*
+	 * Values that don't fit are rejected rather than cut off: a shortened
+	 * path could match a different endpoint.
+	 */
+	if (header_is(name, namelen, ":method")) {
+		if (valuelen >= sizeof(r->method)) {
+			reject_request(r, HTTP2_RES_CODE_BAD_REQUEST);
+			return 0;
+		}
 
-		memcpy(r->method, value, n);
-		r->method[n] = '\0';
-	}
+		memcpy(r->method, value, valuelen);
+		r->method[valuelen] = '\0';
+	} else if (header_is(name, namelen, ":path")) {
+		if (valuelen >= sizeof(r->raw_path)) {
+			reject_request(r, HTTP2_RES_CODE_URI_TOO_LONG);
+			return 0;
+		}
 
-	if (namelen == 5 && memcmp(name, ":path", 5) == 0) {
-		n = valuelen < sizeof(r->raw_path) - 1
-			? valuelen
-			: sizeof(r->raw_path) - 1;
+		memcpy(r->raw_path, value, valuelen);
+		memcpy(r->path, value, valuelen);
+		r->raw_path[valuelen] = '\0';
+		r->path[valuelen] = '\0';
+	} else if (header_is(name, namelen, "content-length")) {
+		/* nghttp2 has checked it is all digits. */
+		if (valuelen >= sizeof(cl_buf)) {
+			reject_request(r, HTTP2_RES_CODE_PAYLOAD_TOO_LARGE);
+			return 0;
+		}
 
-		memcpy(r->raw_path, value, n);
-		memcpy(r->path, value, n);
-		r->raw_path[n] = '\0';
-		r->path[n] = '\0';
+		memcpy(cl_buf, value, valuelen);
+		cl_buf[valuelen] = '\0';
+		content_length = strtoull(cl_buf, NULL, 10);
+
+		if (content_length > MAX_HTTP_BODY_SIZE_PER_REQUEST) {
+			reject_request(r, HTTP2_RES_CODE_PAYLOAD_TOO_LARGE);
+			return 0;
+		}
+
+		/* Reserve the whole body up front. */
+		if (!r->reject_code && content_length > r->body_cap) {
+			new_body = realloc(r->body, (size_t)content_length);
+			if (new_body) {
+				r->body = new_body;
+				r->body_cap = (size_t)content_length;
+			}
+		}
 	}
 
 	return 0;
@@ -537,26 +596,48 @@ static int on_data_chunk_recv(nghttp2_session *session, uint8_t flags,
     int32_t stream_id, const uint8_t *data, size_t len, void *user_data)
 {
 	char *new_body;
+	size_t new_cap;
 	request_t *r;
 	stream_ctx_t *s = nghttp2_session_get_stream_user_data(session, stream_id);
 
 	UNUSED(user_data);
 	UNUSED(flags);
 
-	if (!s || !s->request)
+	if (!s || !s->request || len == 0)
 		return 0;
 
 	r = s->request;
 
-	if (len > MAX_HTTP_BODY_SIZE_PER_REQUEST - r->body_len)
-		return NGHTTP2_ERR_CALLBACK_FAILURE;
+	/* A rejected request's body is discarded. */
+	if (r->reject_code)
+		return 0;
 
-	new_body = realloc(r->body, r->body_len + len);
+	/*
+	 * Only this stream is rejected (answered with 413 once the client is
+	 * done sending), not the whole connection.
+	 */
+	if (len > MAX_HTTP_BODY_SIZE_PER_REQUEST - r->body_len) {
+		reject_request(r, HTTP2_RES_CODE_PAYLOAD_TOO_LARGE);
+		return 0;
+	}
 
-	if (!new_body && len)
-		return NGHTTP2_ERR_CALLBACK_FAILURE;
+	if (r->body_len + len > r->body_cap) {
+		/* Grow geometrically, not once per chunk. */
+		new_cap = r->body_cap ? r->body_cap * 2 : 4096;
+		if (new_cap < r->body_len + len)
+			new_cap = r->body_len + len;
+		if (new_cap > MAX_HTTP_BODY_SIZE_PER_REQUEST)
+			new_cap = MAX_HTTP_BODY_SIZE_PER_REQUEST;
 
-	r->body = new_body;
+		new_body = realloc(r->body, new_cap);
+		if (!new_body) {
+			reject_request(r, HTTP2_RES_CODE_SERVICE_UNAVAILABLE);
+			return 0;
+		}
+
+		r->body = new_body;
+		r->body_cap = new_cap;
+	}
 
 	memcpy(r->body + r->body_len, data, len);
 
@@ -570,6 +651,7 @@ static int on_frame_recv(
 {
 	request_t *r;
 	stream_ctx_t *s;
+	unsigned reject_code;
 	client_t *c = user_data;
 
 	if (!(frame->hd.flags & NGHTTP2_FLAG_END_STREAM))
@@ -588,6 +670,13 @@ static int on_frame_recv(
 	 */
 	r = s->request;
 	s->request = NULL;
+
+	if (r->reject_code) {
+		reject_code = r->reject_code;
+		free_request(r);
+		submit_error_response(c, frame->hd.stream_id, reject_code);
+		return 0;
+	}
 
 	dispatch_request(c, r);
 	return 0;
