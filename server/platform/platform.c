@@ -17,9 +17,6 @@
 #include "ufedmd-common/ints.h"
 #include "ufedmd-common/macros.h"
 
-/* Imported from QCBOR */
-#include "qcbor/qcbor.h"
-
 static idx_t get_new_bus_index(struct platform *platform)
 {
 	idx_t tmp;
@@ -498,6 +495,39 @@ exit:
 	return rc;
 }
 
+errno_t nand_bus_locate_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
+    errno_t (*on_find)(struct nand_device *device, void *udata))
+{
+	errno_t rc;
+	struct nand_bus *bus;
+	struct nand_device_bus_slot *slot;
+
+	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
+
+	rc = find_nand_bus_locked(platform, locator, &bus);
+	if (rc < 0)
+		goto exit;
+
+	if (slot_id >= bus->slots_num) {
+		rc = -ERANGE;
+		goto exit;
+	}
+
+	slot = bus->slots[slot_id];
+
+	pthread_rwlock_wrlock(&slot->device_lock);
+	if (slot->device)
+		rc = on_find(slot->device, udata);
+	else
+		rc = -ENOENT;
+	pthread_rwlock_unlock(&slot->device_lock);
+
+exit:
+	pthread_rwlock_unlock(&platform->bus_adapters_lock);
+	return rc;
+}
+
 static errno_t attach_device_to_bus_slot(
     struct nand_device_bus_slot *slot, struct nand_device *dev)
 {
@@ -597,10 +627,11 @@ exit:
 	return rc;
 }
 
-static void encode_device(
-    QCBOREncodeContext *ctx, const struct nand_device *device, size_t slot_idx)
+void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
+    const struct nand_device *device, idx_t slot_idx, bool extensive)
 {
 	UsefulBufC name_text;
+	char uuid_output[37];
 
 	name_text.ptr = device->chip_name;
 	name_text.len = strlen(device->chip_name);
@@ -620,6 +651,15 @@ static void encode_device(
 	    ctx, "page_oob_size", device->page_oob_size);
 	QCBOREncode_AddInt64ToMapSZ(
 	    ctx, "total_data_size", device->total_data_size);
+
+	if (extensive) {
+		uuid_v4_to_string(&device->uuid, uuid_output);
+		name_text.ptr = uuid_output;
+		name_text.len =
+		    sizeof(uuid_output) - 1; // Don't include null termination
+		QCBOREncode_AddTextToMapSZ(ctx, "uuid", name_text);
+		QCBOREncode_AddBoolToMap(ctx, "owned", device->cookie != NULL);
+	}
 }
 
 static bool scan_adapters_map_entries(const void *item, void *udata)
@@ -648,7 +688,8 @@ static bool scan_adapters_map_entries(const void *item, void *udata)
 		pthread_rwlock_rdlock(&slot->device_lock);
 		if (slot->device) {
 			QCBOREncode_OpenMap(ctx);
-			encode_device(ctx, slot->device, slot_idx);
+			nand_device_encode_to_qcbor_map(
+			    ctx, slot->device, slot_idx, false);
 			/* Close the nested object */
 			QCBOREncode_CloseMap(ctx);
 		}

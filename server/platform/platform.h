@@ -25,6 +25,9 @@
 #include <pthread.h>
 #include <stdbool.h>
 
+/* Imported from QCBOR */
+#include "qcbor/qcbor.h"
+
 typedef enum host_intf_type {
 	HOST_INTF_TYPE_PLATFORM,
 	HOST_INTF_TYPE_USB,
@@ -255,10 +258,20 @@ errno_t nand_bus_attach_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id,
     const struct nand_device_descriptor *new_device, void *priv,
     void (*destroy_priv)(void *priv));
+
 errno_t nand_bus_detach_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id);
+
+errno_t nand_bus_locate_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
+    errno_t (*on_find)(struct nand_device *device, void *udata));
+
+void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
+    const struct nand_device *device, idx_t slot_idx, bool extensive);
+
 errno_t platform_attach_nand_bus(struct platform *platform,
     nand_bus_locator_t locator, host_intf_type_t intf_type, size_t slots_count);
+
 void platform_detach_nand_bus(
     struct platform *platform, const nand_bus_locator_t *locator);
 
@@ -275,14 +288,23 @@ errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
     __bus_locator, __intf_type, __slots_count)                                 \
 	platform_attach_nand_bus(                                              \
 	    &g_platform, __bus_locator, __intf_type, __slots_count)
+
 #define GLOBAL_PLATFORM_DETACH_NAND_BUS(__bus_locator)                         \
 	platform_detach_nand_bus(&g_platform, __bus_locator)
+
 #define GLOBAL_PLATFORM_DETACH_NAND_DEVICE(__bus_locator, __slot_id)           \
 	nand_bus_detach_device(&g_platform, __bus_locator, __slot_id)
+
+#define GLOBAL_PLATFORM_LOCATE_NAND_DEVICE(                                    \
+    __bus_locator, __slot_id, __udata, __on_find_cb)                           \
+	nand_bus_locate_device(                                                \
+	    &g_platform, __bus_locator, __slot_id, __udata, __on_find_cb)
+
 #define GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(                                    \
     __bus_locator, __slot_id, __new_device, __priv, __priv_destroy)            \
 	nand_bus_attach_device(&g_platform, __bus_locator, __slot_id,          \
 	    __new_device, __priv, __priv_destroy)
+
 #define GLOBAL_PLATFORM_ENCODE_DEVICES_MAP(__buf)                              \
 	platform_encode_qcbor_devices_map(&g_platform, __buf)
 

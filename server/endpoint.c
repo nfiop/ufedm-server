@@ -5,6 +5,7 @@
 
 #include "server/endpoint.h"
 #include "server/platform/platform.h"
+#include "server/protocol.h"
 #include "server/version.h"
 
 #include "common/parse_int.h"
@@ -12,6 +13,9 @@
 /* Imported from libufedmd */
 #include "ufedmd-common/byte_buffer.h"
 #include "ufedmd-common/macros.h"
+
+/* Imported from QCBOR */
+#include "qcbor/qcbor.h"
 
 typedef int (*cmd_parse_func_t)(
     struct imnand_request *r, size_t parameter_idx, const char *parameter);
@@ -200,6 +204,102 @@ exit:
 	return res_code;
 }
 
+struct query_device_cmd_context {
+	idx_t slot_idx;
+	struct byte_buffer outbuf;
+};
+
+static void encode_device_object_locked(
+    QCBOREncodeContext *ctx, struct nand_device *device, idx_t slot_idx)
+{
+	QCBOREncode_OpenMap(ctx);
+	nand_device_encode_to_qcbor_map(ctx, device, slot_idx, true);
+	/* Close the nested object */
+	QCBOREncode_CloseMap(ctx);
+}
+
+static errno_t query_device_cmd_on_find(struct nand_device *device, void *udata)
+{
+	errno_t rc;
+	QCBOREncodeContext ctx;
+	struct query_device_cmd_context *context = udata;
+	struct byte_buffer *outbuf = &context->outbuf;
+	QCBORError err;
+	size_t required_size = 0;
+	UsefulBufC encoded;
+	UsefulBuf output;
+
+	outbuf->buf = NULL;
+	outbuf->length = 0;
+
+	/* First pass - calculate a size */
+	QCBOREncode_Init(&ctx, SizeCalculateUsefulBuf);
+
+	encode_device_object_locked(&ctx, device, context->slot_idx);
+	err = QCBOREncode_FinishGetSize(&ctx, &required_size);
+	if (err != QCBOR_SUCCESS) {
+		rc = -EFAULT; // FIXME: Is this correct?
+		goto exit;
+	}
+
+	/* Second pass - actually encode to a known buffer */
+	outbuf->buf = malloc(required_size);
+	if (!outbuf->buf) {
+		rc = -ENOMEM;
+		goto exit;
+	}
+
+	output.ptr = outbuf->buf;
+	output.len = required_size;
+	QCBOREncode_Init(&ctx, output);
+	encode_device_object_locked(&ctx, device, context->slot_idx);
+
+	err = QCBOREncode_Finish(&ctx, &encoded);
+
+	if (err != QCBOR_SUCCESS) {
+		free(outbuf->buf);
+		rc = -EFAULT; // FIXME: Is this correct?
+		goto exit;
+	}
+
+	outbuf->length = required_size;
+	rc = 0;
+
+exit:
+	return rc;
+}
+
+static http_res_code_t query_device_cmd(
+    request_t *r, char8_t **buf, size_t *buf_size)
+{
+	errno_t rc;
+	http_res_code_t res_code;
+	struct query_device_cmd_context context;
+
+	if (r->body_len != 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	context.slot_idx = r->request_details.slot_idx;
+	rc = GLOBAL_PLATFORM_LOCATE_NAND_DEVICE(
+	    &r->request_details.bus_id_locator, r->request_details.slot_idx,
+	    &context, query_device_cmd_on_find);
+	if (rc < 0) {
+		if (rc == -ENOENT)
+			res_code = HTTP2_RES_CODE_NOT_FOUND;
+		else if (rc == -ERANGE)
+			res_code = HTTP2_RES_CODE_RANGE_NOT_SATISFIABLE;
+		else
+			res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
+		goto exit;
+	}
+
+	*buf_size = context.outbuf.length;
+	*buf = context.outbuf.buf;
+	res_code = HTTP2_RES_CODE_OK;
+exit:
+	return res_code;
+}
+
 static http_res_code_t not_implemented_cmd(
     request_t *r, char8_t **buf, size_t *buf_size)
 {
@@ -259,7 +359,7 @@ static struct cmd_parser cmds[__IMNAND_PROTOCOL_LAST_INDEX] = {
     {NULL, query_devices_cmd},
 
     /* IMNAND_PROTOCOL_CMD_QUERY_DEVICE */
-    {imnand_protocol_cmd_with_bus_locator_and_slot_id, not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id, query_device_cmd},
     /* IMNAND_PROTOCOL_CMD_LOAD_MTD_CONFIGURATION */
     {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
 	not_implemented_cmd},
@@ -296,11 +396,11 @@ static http_res_code_t parse_path(request_t *r)
 	char *token = strtok_r(r->path, "/", &saveptr);
 
 	if (!token) {
-		return HTTP2_RES_CODE_NOT_FOUND;
+		return HTTP2_RES_CODE_FORBIDDEN;
 	}
 
 	if (!parse_cmd_in_path(token, &r->request_details.cmd)) {
-		return HTTP2_RES_CODE_NOT_FOUND;
+		return HTTP2_RES_CODE_FORBIDDEN;
 	}
 
 	cmd_parse = cmds[(unsigned)r->request_details.cmd].parse;
@@ -350,6 +450,20 @@ static void decline_job_with_error_response(
 	if (res_code == HTTP2_RES_CODE_NOT_FOUND) {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "404 Not Found\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+	} else if (res_code == HTTP2_RES_CODE_RANGE_NOT_SATISFIABLE) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "416 Range Not Satisfiable\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body_len);
+	} else if (res_code == HTTP2_RES_CODE_FORBIDDEN) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "403 Forbidden\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
