@@ -22,7 +22,7 @@
 #include "common/logger.h"
 #include "common/uv_errno.h"
 
-#define MAX_BODY (1024 * 1024)
+#define MAX_HTTP_BODY_SIZE_PER_REQUEST (1024 * 1024)
 
 static pthread_t s_worker;
 static uv_loop_t *s_loop;
@@ -376,7 +376,7 @@ static int on_data_chunk_recv(nghttp2_session *session, uint8_t flags,
 	if (!r)
 		return 0;
 
-	if (len > MAX_BODY - r->body_len)
+	if (len > MAX_HTTP_BODY_SIZE_PER_REQUEST - r->body_len)
 		return NGHTTP2_ERR_CALLBACK_FAILURE;
 
 	new_body = realloc(r->body, r->body_len + len);
