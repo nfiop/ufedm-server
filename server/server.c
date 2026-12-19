@@ -960,7 +960,9 @@ static bool *accept_pending_flag(uv_stream_t *server)
 		return &s_tcp4_accept_pending;
 	if (server == (uv_stream_t *)&s_tcp6_server)
 		return &s_tcp6_accept_pending;
-	return &s_unix_accept_pending;
+	if (server == (uv_stream_t *)&s_unix_server)
+		return &s_unix_accept_pending;
+	ASSERTION_NOT_REACHED();
 }
 
 static void on_accept_retry(uv_timer_t *timer);
