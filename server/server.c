@@ -11,6 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 /* Imported from libufedmd */
 #include "ufedmd-common/byte_buffer.h"
 #include "ufedmd-common/macros.h"
@@ -31,6 +36,7 @@
 /* Connections beyond this are accepted and closed at once. */
 #define MAX_CLIENTS 128
 
+#define LISTEN_BACKLOG 128
 #define READ_BUFFER_SIZE (64 * 1024)
 
 /*
@@ -43,6 +49,11 @@
 
 /* How long connections get to finish their requests on shutdown. */
 #define SHUTDOWN_GRACE_MS 2000
+
+#ifndef _WIN32
+/* Owner and group can connect to the UNIX socket. */
+#define UNIX_SOCKET_MODE 0660
+#endif
 
 #define ARRAY_LEN(__a) (sizeof(__a) / sizeof((__a)[0]))
 
@@ -57,6 +68,8 @@ static uv_pipe_t s_unix_server;
 static bool s_server_unix_initialized = false;
 static bool s_server_tcp4_initialized = false;
 static bool s_server_tcp6_initialized = false;
+/* Set while we own a UNIX socket file that must be removed on exit. */
+static const char *s_unix_path;
 
 static uv_signal_t s_sigint;
 static uv_signal_t s_sigterm;
@@ -952,6 +965,15 @@ static errno_t create_nghttp2_callbacks(void)
 
 /* Shutdown */
 
+static void remove_unix_socket_file(void)
+{
+#ifndef _WIN32
+	if (s_unix_path)
+		unlink(s_unix_path);
+#endif
+	s_unix_path = NULL;
+}
+
 static void close_handle(uv_handle_t *handle, bool *initialized)
 {
 	if (!*initialized)
@@ -967,6 +989,7 @@ static void close_listeners(void)
 	close_handle((uv_handle_t *)&s_tcp4_server, &s_server_tcp4_initialized);
 	close_handle((uv_handle_t *)&s_tcp6_server, &s_server_tcp6_initialized);
 	close_handle((uv_handle_t *)&s_unix_server, &s_server_unix_initialized);
+	remove_unix_socket_file();
 }
 
 /*
@@ -1147,11 +1170,11 @@ static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
 	}
 
 	if (ip_type == TCP_IP_TYPE_V4)
-		uv_ret = uv_listen(
-		    (uv_stream_t *)&s_tcp4_server, 128, on_connection);
+		uv_ret = uv_listen((uv_stream_t *)&s_tcp4_server,
+		    LISTEN_BACKLOG, on_connection);
 	else
-		uv_ret = uv_listen(
-		    (uv_stream_t *)&s_tcp6_server, 128, on_connection);
+		uv_ret = uv_listen((uv_stream_t *)&s_tcp6_server,
+		    LISTEN_BACKLOG, on_connection);
 	if (uv_ret != 0) {
 		LOG_ERROR("uv_listen failed: %s\n", uv_strerror(uv_ret));
 		rc = -uv_errno_to_posix_errno(uv_ret);
@@ -1169,29 +1192,95 @@ exit:
 	return rc;
 }
 
+#ifndef _WIN32
+/*
+ * A socket file left behind by a previous run that crashed makes bind() fail.
+ * The PID lock (taken in main) guarantees no other instance is listening on
+ * it, so it is removed, but only if it really is a socket.
+ */
+static errno_t remove_stale_unix_socket(const char *path)
+{
+	errno_t rc;
+	struct stat st;
+
+	if (lstat(path, &st) != 0) {
+		if (errno == ENOENT)
+			return 0;
+		rc = -errno;
+		LOG_ERROR("Can't stat %s: %s\n", path, strerror(-rc));
+		return rc;
+	}
+
+	if (!S_ISSOCK(st.st_mode)) {
+		LOG_ERROR("%s exists and is not a socket, not removing it\n",
+		    path);
+		return -EEXIST;
+	}
+
+	if (unlink(path) != 0) {
+		rc = -errno;
+		LOG_ERROR("Can't remove stale socket %s: %s\n", path,
+		    strerror(-rc));
+		return rc;
+	}
+
+	return 0;
+}
+#endif
+
 static errno_t create_unix_server(
     uv_loop_t *loop, const struct server_context *context)
 {
 	int uv_ret;
+	errno_t rc;
+	const char *path = context->values.ipc.path;
+
+#ifndef _WIN32
+	rc = remove_stale_unix_socket(path);
+	if (rc < 0)
+		return rc;
+#endif
 
 	uv_ret = uv_pipe_init(loop, &s_unix_server, 0);
-	if (uv_ret != 0)
-		goto exit;
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_pipe_init failed: %s\n", uv_strerror(uv_ret));
+		return -uv_errno_to_posix_errno(uv_ret);
+	}
 
-	uv_ret = uv_pipe_bind(&s_unix_server, context->values.ipc.path);
-	if (uv_ret != 0)
-		goto fail;
+	uv_ret = uv_pipe_bind(&s_unix_server, path);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_pipe_bind(%s) failed: %s\n", path,
+		    uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto close_pipe;
+	}
 
-	uv_ret =
-	    uv_listen((uv_stream_t *)&s_unix_server, 128, on_connection);
-	if (uv_ret != 0)
-		goto fail;
+	/* From here on, the socket file is ours to remove. */
+	s_unix_path = path;
+
+#ifndef _WIN32
+	/* Before listen(), so nobody can connect while it is still open. */
+	if (chmod(path, UNIX_SOCKET_MODE) != 0) {
+		rc = -errno;
+		LOG_ERROR("chmod(%s) failed: %s\n", path, strerror(-rc));
+		goto close_pipe;
+	}
+#endif
+
+	uv_ret = uv_listen(
+	    (uv_stream_t *)&s_unix_server, LISTEN_BACKLOG, on_connection);
+	if (uv_ret != 0) {
+		LOG_ERROR("uv_listen(%s) failed: %s\n", path,
+		    uv_strerror(uv_ret));
+		rc = -uv_errno_to_posix_errno(uv_ret);
+		goto close_pipe;
+	}
 
 	return 0;
-fail:
+close_pipe:
 	uv_close((uv_handle_t *)&s_unix_server, NULL);
-exit:
-	return -uv_errno_to_posix_errno(uv_ret);
+	remove_unix_socket_file();
+	return rc;
 }
 
 static void close_walk_cb(uv_handle_t *handle, void *arg)
@@ -1225,6 +1314,7 @@ static void teardown_loop(uv_loop_t *loop)
 	if (uv_ret != 0)
 		LOG_ERROR("uv_loop_close failed: %s\n", uv_strerror(uv_ret));
 
+	remove_unix_socket_file();
 	s_loop = NULL;
 }
 
