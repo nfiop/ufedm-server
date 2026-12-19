@@ -4,6 +4,7 @@
  */
 
 #include "server/server.h"
+#include <assert.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -23,6 +24,12 @@
 #include "common/uv_errno.h"
 
 #define MAX_HTTP_BODY_SIZE_PER_REQUEST (1024 * 1024)
+
+#define ARRAY_LEN(__a) (sizeof(__a) / sizeof((__a)[0]))
+
+#define MAKE_NV(__name, __value, __value_len)                                  \
+	{(uint8_t *)(__name), (uint8_t *)(__value), sizeof(__name) - 1,        \
+	    (__value_len), NGHTTP2_NV_FLAG_NONE}
 
 static pthread_t s_worker;
 static uv_loop_t *s_loop;
@@ -210,20 +217,18 @@ static void flush_http2(client_t *c)
 		close_client(c);
 }
 
-/* Response submission (EVENT LOOP ONLY) */
+/*
+ * Response submission (EVENT LOOP ONLY). Takes ownership of body, which may be
+ * NULL for a response without a body. Doesn't flush: the caller does, since
+ * this is also called from inside nghttp2 callbacks.
+ */
 static void submit_response(client_t *c, int32_t stream_id,
     unsigned http_res_code, char8_t *body, size_t body_len)
 {
+	int rv;
 	stream_ctx_t *s;
-	uint8_t status_name[] = ":status";
 	char status_value[4];
-	uint8_t type_name[] = "content-type";
-	uint8_t type_value[] = "text/plain";
-
-	snprintf(status_value, sizeof(status_value), "%03u", http_res_code);
-	nghttp2_nv headers[] = {
-	    {status_name, (uint8_t *)status_value, 7, 3, NGHTTP2_NV_FLAG_NONE},
-	    {type_name, type_value, 12, 10, NGHTTP2_NV_FLAG_NONE}};
+	nghttp2_data_provider2 provider;
 
 	s = nghttp2_session_get_stream_user_data(c->session, stream_id);
 	if (!s) {
@@ -232,24 +237,57 @@ static void submit_response(client_t *c, int32_t stream_id,
 		return;
 	}
 
+	assert(!s->resp_body);
+
+	if (http_res_code < 100 || http_res_code > 999)
+		http_res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
+	snprintf(status_value, sizeof(status_value), "%03u", http_res_code);
+
+	nghttp2_nv headers[] = {
+	    MAKE_NV(":status", status_value, 3),
+	    MAKE_NV("content-type", "text/plain", sizeof("text/plain") - 1)};
+
 	s->resp_body = body;
-	s->resp_len = body_len;
+	s->resp_len = body ? body_len : 0;
 	s->resp_off = 0;
 
-	nghttp2_data_provider2 provider = {
-	    .source.ptr = s, .read_callback = read_response};
+	provider.source.ptr = s;
+	provider.read_callback = read_response;
 
-	int rv = nghttp2_submit_response2(
-	    c->session, stream_id, headers, 2, &provider);
-
+	rv = nghttp2_submit_response2(c->session, stream_id, headers,
+	    ARRAY_LEN(headers), body ? &provider : NULL);
 	if (rv != 0) {
+		LOG_ERROR("nghttp2_submit_response2 failed: %s\n",
+		    nghttp2_strerror(rv));
 		free(s->resp_body);
 		s->resp_body = NULL;
 		s->resp_len = 0;
-		return;
+		/* Don't leave the peer waiting for an answer forever. */
+		nghttp2_submit_rst_stream(c->session, NGHTTP2_FLAG_NONE,
+		    stream_id, NGHTTP2_INTERNAL_ERROR);
+	}
+}
+
+/* An error response produced on the event loop, without a worker. */
+static void submit_error_response(
+    client_t *c, int32_t stream_id, unsigned http_res_code)
+{
+	const char *text;
+	char8_t *body;
+
+	switch (http_res_code) {
+	case HTTP2_RES_CODE_SERVICE_UNAVAILABLE:
+		text = "503 Service Unavailable\n";
+		break;
+	default:
+		http_res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
+		text = "500 Internal Server Error\n";
+		break;
 	}
 
-	flush_http2(c);
+	/* If this fails, a response without a body is still sent. */
+	body = (char8_t *)strdup(text);
+	submit_response(c, stream_id, http_res_code, body, strlen(text));
 }
 
 static int on_stream_close(nghttp2_session *session, int32_t stream_id,
@@ -279,14 +317,23 @@ static int on_stream_close(nghttp2_session *session, int32_t stream_id,
 static void after_work(uv_work_t *work, int status)
 {
 	job_t *job = (job_t *)work->data;
-
 	client_t *c = job->client;
+	unsigned http_res_code;
 
-	if (status == 0 && !c->closing && job->result) {
-		submit_response(c, job->request->stream_id,
-		    job->http_response_code, job->result, job->result_len);
+	if (status == 0 && !c->closing) {
+		/*
+		 * Always answer, even if the endpoint produced no body (for
+		 * example when it ran out of memory building one).
+		 */
+		http_res_code = job->http_response_code
+				    ? job->http_response_code
+				    : HTTP2_RES_CODE_INTERNAL_ERROR;
 
+		submit_response(c, job->request->stream_id, http_res_code,
+		    job->result, job->result_len);
 		job->result = NULL;
+
+		flush_http2(c);
 	}
 
 	free(job->result);
@@ -298,14 +345,16 @@ static void after_work(uv_work_t *work, int status)
 	client_unref(c);
 }
 
+/* Called from inside nghttp2 callbacks: must not flush. */
 static void dispatch_request(client_t *c, request_t *r)
 {
 	int rv;
+	int32_t stream_id = r->stream_id;
 	job_t *job = zalloc_obj(job);
 
 	if (!job) {
 		free_request(r);
-		close_client(c);
+		submit_error_response(c, stream_id, HTTP2_RES_CODE_SERVICE_UNAVAILABLE);
 		return;
 	}
 
@@ -318,10 +367,12 @@ static void dispatch_request(client_t *c, request_t *r)
 	client_ref(c);
 	rv = uv_queue_work(s_loop, &job->work, do_endpoint_work, after_work);
 	if (rv < 0) {
+		LOG_ERROR("uv_queue_work failed: %s\n", uv_strerror(rv));
+		/* Can't be the last ref: the open handle holds one. */
 		client_unref(c);
 		free_request(r);
 		free(job);
-		close_client(c);
+		submit_error_response(c, stream_id, HTTP2_RES_CODE_SERVICE_UNAVAILABLE);
 	}
 }
 
