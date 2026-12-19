@@ -40,6 +40,13 @@ static bool s_server_unix_initialized = false;
 static bool s_server_tcp4_initialized = false;
 static bool s_server_tcp6_initialized = false;
 
+static nghttp2_session_callbacks *s_callbacks;
+
+static uv_stream_t *client_stream(client_t *c)
+{
+	return (c->conn_type == CLIENT_CONN_TYPE_TCP) ? (uv_stream_t *)&c->tcp
+						      : (uv_stream_t *)&c->pipe;
+}
 
 static void stream_ctx_link(client_t *c, stream_ctx_t *s)
 {
@@ -133,15 +140,15 @@ static inline void client_unref(client_t *client)
 	}
 }
 
-static void on_tcp_closed(uv_handle_t *handle)
+static void on_client_closed(uv_handle_t *handle)
 {
 	client_t *c = handle->data;
+
 	client_unref(c);
 }
 
 static void close_client(client_t *c)
 {
-	uv_stream_t *s;
 	job_t *job;
 
 	if (c->closing)
@@ -157,10 +164,8 @@ static void close_client(client_t *c)
 	for (job = c->jobs; job; job = job->next)
 		uv_cancel((uv_req_t *)&job->work);
 
-	s = (c->conn_type == CLIENT_CONN_TYPE_TCP) ? (uv_stream_t *)&c->tcp
-						   : (uv_stream_t *)&c->pipe;
-	uv_read_stop((uv_stream_t *)s);
-	uv_close((uv_handle_t *)s, on_tcp_closed);
+	/* Closing also stops reading and cancels pending writes. */
+	uv_close((uv_handle_t *)client_stream(c), on_client_closed);
 }
 
 static nghttp2_ssize read_response(nghttp2_session *session, int32_t stream_id,
@@ -214,8 +219,7 @@ static void flush_http2(client_t *c)
 	if (c->closing)
 		return;
 
-	s = (c->conn_type == CLIENT_CONN_TYPE_TCP) ? (uv_stream_t *)&c->tcp
-						   : (uv_stream_t *)&c->pipe;
+	s = client_stream(c);
 
 	while ((len = nghttp2_session_mem_send2(c->session, &data)) > 0) {
 		wr = zalloc_obj(wr);
@@ -586,128 +590,101 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf)
 	free(buf->base);
 }
 
-static void on_tcp_connection(uv_stream_t *server, int status)
+/* For both the TCP and the UNIX socket listeners. */
+static void on_connection(uv_stream_t *server, int status)
 {
 	int rv;
 	client_t *c;
-	nghttp2_session_callbacks *callbacks;
 
-	if (status < 0)
+	if (status < 0) {
+		LOG_ERROR("Incoming connection failed: %s\n", uv_strerror(status));
 		return;
+	}
 
 	c = zalloc_obj(c);
 	if (!c)
 		return;
 
-	if (uv_tcp_init(server->loop, &c->tcp) < 0) {
+	if (server == (uv_stream_t *)&s_unix_server) {
+		c->conn_type = CLIENT_CONN_TYPE_PIPE;
+		rv = uv_pipe_init(server->loop, &c->pipe, 0);
+	} else {
+		c->conn_type = CLIENT_CONN_TYPE_TCP;
+		rv = uv_tcp_init(server->loop, &c->tcp);
+	}
+
+	if (rv < 0) {
 		free(c);
 		return;
 	}
 
-	/* 1 is the initial value of the ref count, 0 means dropped and can be
-	 * free.
+	/* 1 is the initial value of the ref count (the handle's ref), 0 means
+	 * dropped and can be free.
 	 */
 	atomic_init(&c->refs, 1);
-	c->tcp.data = c;
-	c->conn_type = CLIENT_CONN_TYPE_TCP;
+	((uv_handle_t *)client_stream(c))->data = c;
 
-	if (uv_accept(server, (uv_stream_t *)&c->tcp) < 0) {
+	/* From here on, close_client() does all the cleanup. */
+	rv = uv_accept(server, client_stream(c));
+	if (rv < 0) {
+		LOG_ERROR("uv_accept failed: %s\n", uv_strerror(rv));
 		close_client(c);
 		return;
 	}
 
-	nghttp2_session_callbacks_new(&callbacks);
-
-	nghttp2_session_callbacks_set_on_begin_headers_callback(
-	    callbacks, on_begin_headers);
-
-	nghttp2_session_callbacks_set_on_header_callback(callbacks, on_header);
-
-	nghttp2_session_callbacks_set_on_data_chunk_recv_callback(
-	    callbacks, on_data_chunk_recv);
-
-	nghttp2_session_callbacks_set_on_frame_recv_callback(
-	    callbacks, on_frame_recv);
-
-	nghttp2_session_callbacks_set_on_stream_close_callback(
-	    callbacks, on_stream_close);
-
-	rv = nghttp2_session_server_new(&c->session, callbacks, c);
-
-	nghttp2_session_callbacks_del(callbacks);
-
+	rv = nghttp2_session_server_new(&c->session, s_callbacks, c);
 	if (rv != 0) {
+		LOG_ERROR("nghttp2_session_server_new failed: %s\n",
+		    nghttp2_strerror(rv));
+		c->session = NULL;
 		close_client(c);
 		return;
 	}
 
-	nghttp2_submit_settings(c->session, NGHTTP2_FLAG_NONE, NULL, 0);
+	rv = nghttp2_submit_settings(c->session, NGHTTP2_FLAG_NONE, NULL, 0);
+	if (rv != 0) {
+		LOG_ERROR("nghttp2_submit_settings failed: %s\n",
+		    nghttp2_strerror(rv));
+		close_client(c);
+		return;
+	}
 
-	uv_read_start((uv_stream_t *)&c->tcp, alloc_buffer, on_read);
+	rv = uv_read_start(client_stream(c), alloc_buffer, on_read);
+	if (rv < 0) {
+		LOG_ERROR("uv_read_start failed: %s\n", uv_strerror(rv));
+		close_client(c);
+		return;
+	}
 
 	flush_http2(c);
 }
 
-static void on_ipc_connection(uv_stream_t *server, int status)
+static errno_t create_nghttp2_callbacks(void)
 {
 	int rv;
-	client_t *c;
-	nghttp2_session_callbacks *callbacks;
 
-	if (status < 0)
-		return;
-
-	c = zalloc_obj(c);
-	if (!c)
-		return;
-
-	if (uv_pipe_init(server->loop, &c->pipe, 0) < 0) {
-		free(c);
-		return;
+	rv = nghttp2_session_callbacks_new(&s_callbacks);
+	if (rv != 0) {
+		LOG_ERROR("nghttp2_session_callbacks_new failed: %s\n",
+		    nghttp2_strerror(rv));
+		return -ENOMEM;
 	}
-
-	/* 1 is the initial value of the ref count, 0 means dropped and can be
-	 * free.
-	 */
-	atomic_init(&c->refs, 1);
-	c->pipe.data = c;
-	c->conn_type = CLIENT_CONN_TYPE_PIPE;
-
-	if (uv_accept(server, (uv_stream_t *)&c->pipe) < 0) {
-		close_client(c);
-		return;
-	}
-
-	nghttp2_session_callbacks_new(&callbacks);
 
 	nghttp2_session_callbacks_set_on_begin_headers_callback(
-	    callbacks, on_begin_headers);
+	    s_callbacks, on_begin_headers);
 
-	nghttp2_session_callbacks_set_on_header_callback(callbacks, on_header);
+	nghttp2_session_callbacks_set_on_header_callback(s_callbacks, on_header);
 
 	nghttp2_session_callbacks_set_on_data_chunk_recv_callback(
-	    callbacks, on_data_chunk_recv);
+	    s_callbacks, on_data_chunk_recv);
 
 	nghttp2_session_callbacks_set_on_frame_recv_callback(
-	    callbacks, on_frame_recv);
+	    s_callbacks, on_frame_recv);
 
 	nghttp2_session_callbacks_set_on_stream_close_callback(
-	    callbacks, on_stream_close);
+	    s_callbacks, on_stream_close);
 
-	rv = nghttp2_session_server_new(&c->session, callbacks, c);
-
-	nghttp2_session_callbacks_del(callbacks);
-
-	if (rv != 0) {
-		close_client(c);
-		return;
-	}
-
-	nghttp2_submit_settings(c->session, NGHTTP2_FLAG_NONE, NULL, 0);
-
-	uv_read_start((uv_stream_t *)&c->pipe, alloc_buffer, on_read);
-
-	flush_http2(c);
+	return 0;
 }
 
 static void close_tcp_callback(uv_handle_t *handle)
@@ -817,10 +794,10 @@ static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
 
 	if (ip_type == TCP_IP_TYPE_V4)
 		uv_ret = uv_listen(
-		    (uv_stream_t *)&s_tcp4_server, 128, on_tcp_connection);
+		    (uv_stream_t *)&s_tcp4_server, 128, on_connection);
 	else
 		uv_ret = uv_listen(
-		    (uv_stream_t *)&s_tcp6_server, 128, on_tcp_connection);
+		    (uv_stream_t *)&s_tcp6_server, 128, on_connection);
 	if (uv_ret != 0) {
 		LOG_ERROR("uv_listen failed: %s\n", uv_strerror(uv_ret));
 		rc = -uv_errno_to_posix_errno(uv_ret);
@@ -851,7 +828,7 @@ static errno_t create_unix_server(
 		goto fail;
 
 	uv_ret =
-	    uv_listen((uv_stream_t *)&s_unix_server, 128, on_ipc_connection);
+	    uv_listen((uv_stream_t *)&s_unix_server, 128, on_connection);
 	if (uv_ret != 0)
 		goto fail;
 
@@ -888,11 +865,15 @@ errno_t server_main(const struct server_context *context)
 
 	register_signal_interrupt_handler(&exit_flag);
 
+	rc = create_nghttp2_callbacks();
+	if (rc < 0)
+		goto exit;
+
 	uv_ret = uv_loop_init(&loop);
 	if (uv_ret != 0) {
 		LOG_ERROR("uv_loop_init failed: %s\n", uv_strerror(uv_ret));
 		rc = -uv_errno_to_posix_errno(uv_ret);
-		goto exit;
+		goto free_callbacks;
 	}
 
 	/* Other callbacks might need this loop */
@@ -953,6 +934,8 @@ errno_t server_main(const struct server_context *context)
 	}
 
 	server_exit(&stop_async);
+	nghttp2_session_callbacks_del(s_callbacks);
+	s_callbacks = NULL;
 	return 0;
 
 destroy_unix_server:
@@ -969,6 +952,9 @@ destroy_async_stop:
 	uv_close((uv_handle_t *)&stop_async, NULL);
 close_loop:
 	uv_loop_close(&loop);
+free_callbacks:
+	nghttp2_session_callbacks_del(s_callbacks);
+	s_callbacks = NULL;
 exit:
 	return rc;
 }
