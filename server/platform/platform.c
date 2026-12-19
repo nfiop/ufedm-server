@@ -628,7 +628,7 @@ void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
     const struct nand_device *device, idx_t slot_idx, bool extensive)
 {
 	UsefulBufC name_text;
-	char uuid_output[37];
+	uuid_v4_string_t uuid_output;
 
 	name_text.ptr = device->chip_name;
 	name_text.len = strlen(device->chip_name);
@@ -650,10 +650,10 @@ void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
 	    ctx, "total_data_size", device->total_data_size);
 
 	if (extensive) {
-		uuid_v4_to_string(&device->uuid, uuid_output);
-		name_text.ptr = uuid_output;
-		name_text.len =
-		    sizeof(uuid_output) - 1; // Don't include null termination
+		uuid_v4_to_string(&device->uuid, &uuid_output);
+		name_text.ptr = uuid_output.chars;
+		/* Don't include null termination */
+		name_text.len = sizeof(uuid_output.chars) - 1;
 		QCBOREncode_AddTextToMapSZ(ctx, "uuid", name_text);
 		QCBOREncode_AddBoolToMap(ctx, "owned", device->cookie != NULL);
 	}

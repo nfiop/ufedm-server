@@ -83,11 +83,11 @@ int uuid_generate_new_v4(uuid_v4_t *uuid)
 	return 0;
 }
 
-void uuid_v4_to_string(const uuid_v4_t *uuid, char output[37])
+void uuid_v4_to_string(const uuid_v4_t *uuid, uuid_v4_string_t *new_str)
 {
 	const uint8_t *b = uuid->bytes;
 
-	snprintf(output, 37,
+	snprintf((char *)new_str->chars, sizeof(new_str->chars),
 	    "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%"
 	    "02x",
 	    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10],
