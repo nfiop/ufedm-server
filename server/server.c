@@ -26,6 +26,7 @@
 #include "server/platform/platform.h"
 #include "server/protocol.h"
 #include "server/signal_handler.h"
+#include "server/version.h"
 
 #include "common/logger.h"
 #include "common/parse_int.h"
@@ -424,16 +425,21 @@ static int imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id(
 
 static http_res_code_t ping_cmd(request_t *r, char8_t **buf, size_t *buf_size)
 {
-	char8_t *tmp_buf;
-	static const char server_signature[] = "ufedm-server 0.0.1\n";
+	int formatted_len;
+	char tmp_buf[MAX_NAME_LEN];
 	if (r->body_len != 0)
 		return -EINVAL;
 
-	tmp_buf = (char8_t *)strdup(server_signature);
-	if (!tmp_buf)
+	formatted_len = snprintf(tmp_buf, sizeof(tmp_buf), VERSION_STRING "\n",
+	    VERSION_PROGRAM_NAME, VERSION_MAJOR_NUM, VERSION_SUBMAJOR_NUM,
+	    VERSION_MINOR_NUM);
+	if (formatted_len < 0)
 		return HTTP2_RES_CODE_INTERNAL_ERROR;
-	*buf = tmp_buf;
-	*buf_size = sizeof(server_signature);
+
+	*buf = (char8_t *)strdup(tmp_buf);
+	if (!*buf)
+		return HTTP2_RES_CODE_INTERNAL_ERROR;
+	*buf_size = formatted_len;
 	return HTTP2_RES_CODE_OK;
 }
 
