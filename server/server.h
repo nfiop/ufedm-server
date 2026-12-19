@@ -57,11 +57,21 @@ struct stream_ctx {
 	stream_ctx_t *next;
 };
 
+typedef struct job job_t;
+typedef struct client client_t;
+
 enum client_conn_type {
 	CLIENT_CONN_TYPE_TCP,
 	CLIENT_CONN_TYPE_PIPE,
 };
 
+/*
+ * Threading rules:
+ *  - client_t, its nghttp2 session, its uv handle and its streams are only
+ *    touched on the event-loop thread.
+ *  - A worker (do_endpoint_work) only touches its own job_t and the request_t
+ *    the job owns: never job->client.
+ */
 struct client {
 	enum client_conn_type conn_type;
 	union {
@@ -72,14 +82,18 @@ struct client {
 	nghttp2_session *session;
 
 	int closing;
+
+	/*
+	 * One ref for the uv handle (dropped by its close callback) and one per
+	 * job in flight (dropped by after_work). All on the event-loop thread.
+	 */
 	atomic_uint refs;
 
 	stream_ctx_t *streams;
+	job_t *jobs;
 };
 
-typedef struct client client_t;
-
-typedef struct {
+struct job {
 	uv_work_t work;
 
 	client_t *client;
@@ -88,7 +102,11 @@ typedef struct {
 	unsigned http_response_code;
 	char8_t *result;
 	size_t result_len;
-} job_t;
+
+	/* The client's jobs in flight, so they can be cancelled. */
+	job_t *prev;
+	job_t *next;
+};
 
 errno_t server_main(const struct server_context *context);
 

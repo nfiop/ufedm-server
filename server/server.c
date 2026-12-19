@@ -61,6 +61,26 @@ static void stream_ctx_unlink(client_t *c, stream_ctx_t *s)
 	s->prev = s->next = NULL;
 }
 
+static void job_link(client_t *c, job_t *job)
+{
+	job->prev = NULL;
+	job->next = c->jobs;
+	if (c->jobs)
+		c->jobs->prev = job;
+	c->jobs = job;
+}
+
+static void job_unlink(client_t *c, job_t *job)
+{
+	if (job->prev)
+		job->prev->next = job->next;
+	else
+		c->jobs = job->next;
+	if (job->next)
+		job->next->prev = job->prev;
+	job->prev = job->next = NULL;
+}
+
 static void free_request(request_t *r)
 {
 	if (!r)
@@ -80,6 +100,9 @@ static void stream_ctx_free(stream_ctx_t *s)
 static void client_free(client_t *c)
 {
 	stream_ctx_t *s, *next;
+
+	/* Every job holds a ref, so none can be left. */
+	assert(c->jobs == NULL);
 
 	/*
 	 * nghttp2_session_del() doesn't call on_stream_close, so the streams
@@ -119,10 +142,20 @@ static void on_tcp_closed(uv_handle_t *handle)
 static void close_client(client_t *c)
 {
 	uv_stream_t *s;
+	job_t *job;
+
 	if (c->closing)
 		return;
 
 	c->closing = 1;
+
+	/*
+	 * Jobs no worker has picked up yet are cancelled (their after_work
+	 * runs with UV_ECANCELED). Jobs already running finish, and after_work
+	 * drops their result.
+	 */
+	for (job = c->jobs; job; job = job->next)
+		uv_cancel((uv_req_t *)&job->work);
 
 	s = (c->conn_type == CLIENT_CONN_TYPE_TCP) ? (uv_stream_t *)&c->tcp
 						   : (uv_stream_t *)&c->pipe;
@@ -320,6 +353,8 @@ static void after_work(uv_work_t *work, int status)
 	client_t *c = job->client;
 	unsigned http_res_code;
 
+	job_unlink(c, job);
+
 	if (status == 0 && !c->closing) {
 		/*
 		 * Always answer, even if the endpoint produced no body (for
@@ -365,9 +400,11 @@ static void dispatch_request(client_t *c, request_t *r)
 
 	/* We "donate" a ref, so it will be dropped when the work is done */
 	client_ref(c);
+	job_link(c, job);
 	rv = uv_queue_work(s_loop, &job->work, do_endpoint_work, after_work);
 	if (rv < 0) {
 		LOG_ERROR("uv_queue_work failed: %s\n", uv_strerror(rv));
+		job_unlink(c, job);
 		/* Can't be the last ref: the open handle holds one. */
 		client_unref(c);
 		free_request(r);
