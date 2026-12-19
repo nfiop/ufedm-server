@@ -356,6 +356,7 @@ errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
 
 	descriptor->chip_name = chip_name;
 	descriptor->vendor_name = vendor_name;
+	descriptor->pages_per_block = geometry->pages_per_block;
 	descriptor->pages_count =
 	    geometry->blocks_cnt * geometry->pages_per_block;
 	descriptor->eraseblocks_count = geometry->blocks_cnt;
