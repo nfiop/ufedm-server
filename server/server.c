@@ -5,20 +5,17 @@
 
 #include "server/server.h"
 #include <assert.h>
-#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 /* Imported from libufedmd */
 #include "ufedmd-common/byte_buffer.h"
 #include "ufedmd-common/macros.h"
 
 #include "server/endpoint.h"
-#include "server/signal_handler.h"
 
 #include "common/logger.h"
 #include "common/uv_errno.h"
@@ -44,13 +41,15 @@
 #define WRITE_COALESCE_SIZE (16 * 1024)
 #define WRITE_QUEUE_HIGH_WATERMARK (256 * 1024)
 
+/* How long connections get to finish their requests on shutdown. */
+#define SHUTDOWN_GRACE_MS 2000
+
 #define ARRAY_LEN(__a) (sizeof(__a) / sizeof((__a)[0]))
 
 #define MAKE_NV(__name, __value, __value_len)                                  \
 	{(uint8_t *)(__name), (uint8_t *)(__value), sizeof(__name) - 1,        \
 	    (__value_len), NGHTTP2_NV_FLAG_NONE}
 
-static pthread_t s_worker;
 static uv_loop_t *s_loop;
 static uv_tcp_t s_tcp4_server;
 static uv_tcp_t s_tcp6_server;
@@ -59,12 +58,22 @@ static bool s_server_unix_initialized = false;
 static bool s_server_tcp4_initialized = false;
 static bool s_server_tcp6_initialized = false;
 
+static uv_signal_t s_sigint;
+static uv_signal_t s_sigterm;
+static bool s_sigint_initialized = false;
+static bool s_sigterm_initialized = false;
+
+static uv_timer_t s_shutdown_timer;
+static bool s_shutdown_timer_initialized = false;
+static bool s_shutting_down = false;
+
 static nghttp2_session_callbacks *s_callbacks;
 
 static client_t *s_clients;
 static size_t s_num_clients;
 
 static void flush_http2(client_t *c);
+static void stop_shutdown_timer(void);
 static void alloc_buffer(
     uv_handle_t *handle, size_t suggested_size, uv_buf_t *buf);
 static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf);
@@ -197,6 +206,9 @@ static void on_client_closed(uv_handle_t *handle)
 	client_t *c = handle->data;
 
 	client_unlink(c);
+
+	if (s_shutting_down && s_num_clients == 0)
+		stop_shutdown_timer();
 
 	client_unref(c);
 }
@@ -938,53 +950,144 @@ static errno_t create_nghttp2_callbacks(void)
 	return 0;
 }
 
-static void close_tcp_callback(uv_handle_t *handle)
+/* Shutdown */
+
+static void close_handle(uv_handle_t *handle, bool *initialized)
+{
+	if (!*initialized)
+		return;
+
+	*initialized = false;
+	if (!uv_is_closing(handle))
+		uv_close(handle, NULL);
+}
+
+static void close_listeners(void)
+{
+	close_handle((uv_handle_t *)&s_tcp4_server, &s_server_tcp4_initialized);
+	close_handle((uv_handle_t *)&s_tcp6_server, &s_server_tcp6_initialized);
+	close_handle((uv_handle_t *)&s_unix_server, &s_server_unix_initialized);
+}
+
+/*
+ * Closing the signal handles gives the signals their default action again, so
+ * a second Ctrl+C during a stuck shutdown kills the process.
+ */
+static void close_signal_handlers(void)
+{
+	close_handle((uv_handle_t *)&s_sigint, &s_sigint_initialized);
+	close_handle((uv_handle_t *)&s_sigterm, &s_sigterm_initialized);
+}
+
+static void stop_shutdown_timer(void)
+{
+	close_handle((uv_handle_t *)&s_shutdown_timer,
+	    &s_shutdown_timer_initialized);
+}
+
+static void close_all_clients(void)
+{
+	client_t *c;
+
+	/* close_client() doesn't unlink: that happens in on_client_closed. */
+	for (c = s_clients; c; c = c->next)
+		close_client(c);
+}
+
+static void on_shutdown_timeout(uv_timer_t *timer)
+{
+	UNUSED(timer);
+
+	LOG_REGULAR("Shutdown grace period expired, closing %zu connection(s)\n",
+	    s_num_clients);
+	close_all_clients();
+	stop_shutdown_timer();
+}
+
+static void begin_shutdown(void)
+{
+	int rv;
+	client_t *c;
+
+	if (s_shutting_down)
+		return;
+
+	s_shutting_down = true;
+	LOG_REGULAR("Stopping server!\n");
+
+	close_signal_handlers();
+	close_listeners();
+
+	/*
+	 * Tell every client to open no new streams. Requests in flight still
+	 * get their answers; nghttp2 then wants neither to read nor to write,
+	 * and update_client_state() closes the connection.
+	 */
+	for (c = s_clients; c; c = c->next) {
+		if (c->closing || !c->session)
+			continue;
+
+		nghttp2_submit_goaway(c->session, NGHTTP2_FLAG_NONE,
+		    nghttp2_session_get_last_proc_stream_id(c->session),
+		    NGHTTP2_NO_ERROR, NULL, 0);
+		flush_http2(c);
+	}
+
+	if (s_num_clients == 0)
+		return;
+
+	/* Clients that don't finish in time (or never read) are cut off. */
+	rv = uv_timer_init(s_loop, &s_shutdown_timer);
+	if (rv == 0) {
+		s_shutdown_timer_initialized = true;
+		rv = uv_timer_start(
+		    &s_shutdown_timer, on_shutdown_timeout, SHUTDOWN_GRACE_MS, 0);
+	}
+
+	if (rv != 0) {
+		LOG_ERROR("Shutdown timer failed: %s\n", uv_strerror(rv));
+		stop_shutdown_timer();
+		close_all_clients();
+	}
+}
+
+static void on_signal(uv_signal_t *handle, int signum)
 {
 	UNUSED(handle);
+
+	LOG_REGULAR("\nCaught signal %d, shutting down (send it again to "
+		    "force exit)\n",
+	    signum);
+	begin_shutdown();
 }
 
-static void stop_callback(uv_async_t *handle)
+static errno_t start_signal_handlers(uv_loop_t *loop)
 {
-	LOG_REGULAR("Stopping server!\n");
-	if (s_server_tcp4_initialized)
-		uv_close((uv_handle_t *)&s_tcp4_server, close_tcp_callback);
-	if (s_server_tcp6_initialized)
-		uv_close((uv_handle_t *)&s_tcp6_server, close_tcp_callback);
-	if (s_server_unix_initialized)
-		uv_close((uv_handle_t *)&s_unix_server, close_tcp_callback);
+	int uv_ret;
 
-	uv_close((uv_handle_t *)handle, NULL);
-	uv_stop(s_loop);
-}
+	uv_ret = uv_signal_init(loop, &s_sigint);
+	if (uv_ret != 0)
+		goto fail;
+	s_sigint_initialized = true;
 
-void server_exit(uv_async_t *stop_async)
-{
-	// Request event loop shutdown
-	uv_async_send(stop_async);
+	uv_ret = uv_signal_start(&s_sigint, on_signal, SIGINT);
+	if (uv_ret != 0)
+		goto fail;
 
-	// Wait for thread to finish
-	pthread_join(s_worker, NULL);
-}
+	uv_ret = uv_signal_init(loop, &s_sigterm);
+	if (uv_ret != 0)
+		goto fail;
+	s_sigterm_initialized = true;
 
-static void *loop_thread(void *arg)
-{
-	/* The order of execution is -
-	 * First uv_run(): Runs the event loop until uv_stop() is called.
-	 * uv_close(): Starts closing the async handle. Closing is asynchronous.
-	 * Second uv_run(): Processes the pending close callback and completes
-	 * handle cleanup.
-	 */
+	/* Not delivered on Windows, so a failure there isn't fatal. */
+	uv_ret = uv_signal_start(&s_sigterm, on_signal, SIGTERM);
+	if (uv_ret != 0)
+		LOG_INFO("Can't handle SIGTERM: %s\n", uv_strerror(uv_ret));
 
-	UNUSED(arg);
-	uv_run(s_loop, UV_RUN_DEFAULT);
-
-	/* Close everything elegantly (we are handling the close of the TCP
-	 * server gracefully as well).
-	 */
-	uv_run(s_loop, UV_RUN_DEFAULT);
-	uv_loop_close(s_loop);
-
-	return NULL;
+	return 0;
+fail:
+	LOG_ERROR("Signal handler setup failed: %s\n", uv_strerror(uv_ret));
+	return -uv_errno_to_posix_errno(uv_ret);
 }
 
 static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
@@ -1057,6 +1160,7 @@ static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
 
 	return 0;
 close_tcp:
+	/* The loop is run in server_main's teardown to finish the close. */
 	if (ip_type == TCP_IP_TYPE_V4)
 		uv_close((uv_handle_t *)&s_tcp4_server, NULL);
 	else
@@ -1090,14 +1194,45 @@ exit:
 	return -uv_errno_to_posix_errno(uv_ret);
 }
 
+static void close_walk_cb(uv_handle_t *handle, void *arg)
+{
+	UNUSED(arg);
+
+	if (!uv_is_closing(handle))
+		uv_close(handle, NULL);
+}
+
+/*
+ * Finishes closing every handle and closes the loop. After a normal shutdown
+ * nothing is left open; on an error path during startup (no client exists
+ * yet) this closes the listeners and signal handles set up so far.
+ */
+static void teardown_loop(uv_loop_t *loop)
+{
+	int uv_ret;
+
+	s_server_tcp4_initialized = false;
+	s_server_tcp6_initialized = false;
+	s_server_unix_initialized = false;
+	s_sigint_initialized = false;
+	s_sigterm_initialized = false;
+	s_shutdown_timer_initialized = false;
+
+	uv_walk(loop, close_walk_cb, NULL);
+	uv_run(loop, UV_RUN_DEFAULT);
+
+	uv_ret = uv_loop_close(loop);
+	if (uv_ret != 0)
+		LOG_ERROR("uv_loop_close failed: %s\n", uv_strerror(uv_ret));
+
+	s_loop = NULL;
+}
+
 errno_t server_main(const struct server_context *context)
 {
 	int uv_ret;
 	errno_t rc;
-	/* Set before the handler is registered, so no early signal is lost. */
-	volatile sig_atomic_t exit_flag = 0;
 	uv_loop_t loop;
-	uv_async_t stop_async;
 
 	if (!(context->has_tcp4_transport || context->has_tcp6_transport ||
 		context->has_unix_transport)) {
@@ -1114,8 +1249,6 @@ errno_t server_main(const struct server_context *context)
 	signal(SIGPIPE, SIG_IGN);
 #endif
 
-	register_signal_interrupt_handler(&exit_flag);
-
 	rc = create_nghttp2_callbacks();
 	if (rc < 0)
 		goto exit;
@@ -1130,19 +1263,21 @@ errno_t server_main(const struct server_context *context)
 	/* Other callbacks might need this loop */
 	s_loop = &loop;
 
-	uv_ret = uv_async_init(&loop, &stop_async, stop_callback);
-	if (uv_ret != 0) {
-		LOG_ERROR("uv_async_init failed: %s\n", uv_strerror(uv_ret));
-		rc = -uv_errno_to_posix_errno(uv_ret);
-		goto close_loop;
-	}
+	/*
+	 * Signals are handled on the loop itself: a SIGINT or SIGTERM starts
+	 * the shutdown, and uv_run() returns once it is complete. Before this
+	 * point, they still have their default action.
+	 */
+	rc = start_signal_handlers(&loop);
+	if (rc < 0)
+		goto teardown;
 
 	if (context->has_tcp6_transport) {
 		rc = create_tcp_server(&loop, TCP_IP_TYPE_V6, context);
 		if (rc < 0) {
 			LOG_ERROR(
 			    "create_tcp_server failed: %s\n", strerror(-rc));
-			goto destroy_async_stop;
+			goto teardown;
 		}
 
 		s_server_tcp6_initialized = true;
@@ -1153,7 +1288,7 @@ errno_t server_main(const struct server_context *context)
 		if (rc < 0) {
 			LOG_ERROR(
 			    "create_tcp_server failed: %s\n", strerror(-rc));
-			goto destroy_tcp6_server;
+			goto teardown;
 		}
 
 		s_server_tcp4_initialized = true;
@@ -1164,45 +1299,17 @@ errno_t server_main(const struct server_context *context)
 		if (rc < 0) {
 			LOG_ERROR(
 			    "create_unix_server failed: %s\n", strerror(-rc));
-			goto destroy_tcp4_server;
+			goto teardown;
 		}
 
 		s_server_unix_initialized = true;
 	}
 
-	/* pthread_create returns the error number, it doesn't set errno. */
-	rc = pthread_create(&s_worker, NULL, loop_thread, NULL);
-	if (rc != 0) {
-		LOG_ERROR("Thread creation failed: %s\n", strerror(rc));
-		rc = -rc;
-		goto destroy_unix_server;
-	}
+	uv_run(&loop, UV_RUN_DEFAULT);
+	rc = 0;
 
-	while (1) {
-		if (exit_flag == 1)
-			break;
-		sleep(1);
-	}
-
-	server_exit(&stop_async);
-	nghttp2_session_callbacks_del(s_callbacks);
-	s_callbacks = NULL;
-	return 0;
-
-destroy_unix_server:
-	if (s_server_unix_initialized)
-		uv_close((uv_handle_t *)&s_unix_server, NULL);
-destroy_tcp4_server:
-	if (s_server_tcp4_initialized)
-		uv_close((uv_handle_t *)&s_tcp4_server, NULL);
-destroy_tcp6_server:
-	if (s_server_tcp6_initialized)
-		uv_close((uv_handle_t *)&s_tcp6_server, NULL);
-	uv_run(&loop, UV_RUN_NOWAIT);
-destroy_async_stop:
-	uv_close((uv_handle_t *)&stop_async, NULL);
-close_loop:
-	uv_loop_close(&loop);
+teardown:
+	teardown_loop(&loop);
 free_callbacks:
 	nghttp2_session_callbacks_del(s_callbacks);
 	s_callbacks = NULL;

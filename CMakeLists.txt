@@ -19,7 +19,6 @@ set(SERVER_SOURCES server/main.c
             server/endpoint.c
             server/hotplug_queue.c
             server/server.c
-            server/signal_handler.c
             server/config/ini_parse.c
             server/config/parser.c
             server/platform/platform.c
