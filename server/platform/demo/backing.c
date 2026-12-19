@@ -21,7 +21,7 @@
 #endif
 
 errno_t demo_backing_heap_open(struct emulated_nand_device_backing *backing,
-    size_t blocks_per_chip, uint64_t nand_data_oob_total_size,
+    size_t blocks_per_chip, uint64_t nand_data_and_oob_total_size,
     const fixed_length_uint32_list_t *bad_block_list)
 {
 	size_t idx;
@@ -46,13 +46,15 @@ errno_t demo_backing_heap_open(struct emulated_nand_device_backing *backing,
 	}
 
 	backing->backing_fd = -1;
-	backing->buffer = malloc(nand_data_oob_total_size);
+	backing->buffer = malloc(nand_data_and_oob_total_size);
 	if (backing->buffer == NULL) {
 		rc = -ENOMEM;
 		goto destroy_eraseblocks;
 	}
 
-	backing->buf_total_size = nand_data_oob_total_size;
+	memset(backing->buffer, 0xFF, nand_data_and_oob_total_size);
+
+	backing->buf_total_size = nand_data_and_oob_total_size;
 	return 0;
 destroy_eraseblocks:
 	free(backing->blocks);
@@ -65,7 +67,7 @@ exit:
 int demo_backing_file_open(const char *backing_file_path,
     struct emulated_nand_device_backing *backing,
     const struct nand_device_geometry *geometry,
-    uint64_t nand_data_oob_total_size,
+    uint64_t nand_data_and_oob_total_size,
     const fixed_length_uint32_list_t *bad_block_list)
 {
 	int fd;
@@ -73,6 +75,7 @@ int demo_backing_file_open(const char *backing_file_path,
 	void *addr;
 	errno_t rc;
 	struct stat st;
+	bool new_file = false;
 
 	/* We checked that we wouldn't overflow for each parameter size of the
 	 * NAND device in nand_device_descriptor_init(...).
@@ -93,7 +96,9 @@ int demo_backing_file_open(const char *backing_file_path,
 			goto exit;
 		}
 
-		if (ftruncate(fd, nand_data_oob_total_size) < 0) {
+		new_file = true;
+
+		if (ftruncate(fd, nand_data_and_oob_total_size) < 0) {
 			rc = -errno;
 			goto close_fd;
 		}
@@ -104,7 +109,7 @@ int demo_backing_file_open(const char *backing_file_path,
 		goto close_fd;
 	}
 
-	if ((size_t)st.st_size != nand_data_oob_total_size) {
+	if ((size_t)st.st_size != nand_data_and_oob_total_size) {
 		rc = -EINVAL;
 		goto close_fd;
 	}
@@ -127,7 +132,7 @@ int demo_backing_file_open(const char *backing_file_path,
 		}
 	}
 
-	addr = mmap(NULL, nand_data_oob_total_size, PROT_READ | PROT_WRITE,
+	addr = mmap(NULL, nand_data_and_oob_total_size, PROT_READ | PROT_WRITE,
 	    MAP_SHARED, fd, 0);
 
 	if (addr == MAP_FAILED) {
@@ -135,11 +140,22 @@ int demo_backing_file_open(const char *backing_file_path,
 		goto free_eraseblocks;
 	}
 
+	if (new_file) {
+		memset(addr, 0xFF, nand_data_and_oob_total_size);
+		rc = msync(addr, nand_data_and_oob_total_size, MS_SYNC);
+		if (rc < 0) {
+			rc = -errno;
+			goto unmap_file;
+		}
+	}
+
 	backing->backing_fd = fd;
 	backing->buffer = addr;
-	backing->buf_total_size = nand_data_oob_total_size;
+	backing->buf_total_size = nand_data_and_oob_total_size;
 
 	return 0;
+unmap_file:
+	munmap(addr->buffer, nand_data_and_oob_total_size);
 free_eraseblocks:
 	free(backing->blocks);
 close_fd:
