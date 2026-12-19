@@ -328,56 +328,30 @@ typedef http_res_code_t (*cmd_work_func_t)(
 #define REMAINING_PARAMETERS(__params_count, __current_idx)                    \
 	(__params_count - 1 - __current_idx)
 
-static int imnand_protocol_cmd_with_bus_locator(
-    struct imnand_request *r, size_t parameter_idx, const char *parameter)
-{
-	static size_t params_count = 2;
-	if (parameter_idx == 0) {
-		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
-		    0)
-			return -1;
-		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
-			return -1;
-		return REMAINING_PARAMETERS(params_count, parameter_idx);
-	}
-
-	if (parameter_idx == 1) {
-		if (parse_decimal_u64(parameter, &r->dev_id_locator.bus_num) <
-		    0)
-			return -1;
-		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
-			return -1;
-		return REMAINING_PARAMETERS(params_count, parameter_idx);
-	}
-
-	return 0;
-}
-
-static int imnand_protocol_cmd_with_bus_locator_and_uuid(
+static int imnand_protocol_cmd_with_bus_locator_and_slot_id(
     struct imnand_request *r, size_t parameter_idx, const char *parameter)
 {
 	static size_t params_count = 3;
 	if (parameter_idx == 0) {
-		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
+		if (parse_decimal_u8(parameter, &r->bus_id_locator.bus_type) <
 		    0)
 			return -1;
-		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 1) {
-		if (parse_decimal_u64(parameter, &r->dev_id_locator.bus_num) <
+		if (parse_decimal_u64(parameter, &r->bus_id_locator.bus_num) <
 		    0)
 			return -1;
-		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 2) {
-		if (string_to_uuid_v4(
-			parameter, strlen(parameter), &r->dev_uuid) < 0)
+		if (parse_decimal_u64(parameter, &r->slot_idx) < 0)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
@@ -385,36 +359,81 @@ static int imnand_protocol_cmd_with_bus_locator_and_uuid(
 	return 0;
 }
 
-static int imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id(
+static int imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid(
     struct imnand_request *r, size_t parameter_idx, const char *parameter)
 {
 	static size_t params_count = 4;
 	if (parameter_idx == 0) {
-		if (parse_decimal_u8(parameter, &r->dev_id_locator.bus_type) <
+		if (parse_decimal_u8(parameter, &r->bus_id_locator.bus_type) <
 		    0)
 			return -1;
-		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 1) {
-		if (parse_decimal_u64(parameter, &r->dev_id_locator.bus_num) <
-		    0)
-			return -1;
-		if (r->dev_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+		if (parse_decimal_u64(parameter, &r->slot_idx) < 0)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 2) {
-		if (string_to_uuid_v4(
-			parameter, strlen(parameter), &r->dev_uuid) < 0)
+		if (parse_decimal_u64(parameter, &r->bus_id_locator.bus_num) <
+		    0)
+			return -1;
+		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 3) {
+		if (string_to_uuid_v4(
+			parameter, strlen(parameter), &r->dev_uuid) < 0)
+			return -1;
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
+	}
+
+	return 0;
+}
+
+static int
+imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id(
+    struct imnand_request *r, size_t parameter_idx, const char *parameter)
+{
+	static size_t params_count = 5;
+	if (parameter_idx == 0) {
+		if (parse_decimal_u8(parameter, &r->bus_id_locator.bus_type) <
+		    0)
+			return -1;
+		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
+	}
+
+	if (parameter_idx == 1) {
+		if (parse_decimal_u64(parameter, &r->bus_id_locator.bus_num) <
+		    0)
+			return -1;
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
+	}
+
+	if (parameter_idx == 2) {
+		if (parse_decimal_u64(parameter, &r->slot_idx) < 0)
+			return -1;
+		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+			return -1;
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
+	}
+
+	if (parameter_idx == 3) {
+		if (string_to_uuid_v4(
+			parameter, strlen(parameter), &r->dev_uuid) < 0)
+			return -1;
+		return REMAINING_PARAMETERS(params_count, parameter_idx);
+	}
+
+	if (parameter_idx == 4) {
 		if (parse_decimal_u64(parameter, &r->index) < 0)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
@@ -546,26 +565,30 @@ static struct cmd_parser cmds[__IMNAND_PROTOCOL_LAST_INDEX] = {
     {NULL, query_devices_cmd},
 
     /* IMNAND_PROTOCOL_CMD_QUERY_DEVICE */
-    {imnand_protocol_cmd_with_bus_locator, not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id, not_implemented_cmd},
     /* IMNAND_PROTOCOL_CMD_LOAD_MTD_CONFIGURATION */
-    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
+	not_implemented_cmd},
     /* IMNAND_PROTOCOL_CMD_UNLOAD_MTD_CONFIGURATION */
-    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
+	not_implemented_cmd},
     /* IMNAND_PROTOCOL_CMD_RELOAD_MTD_CONFIGURATION */
-    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
+	not_implemented_cmd},
     /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_ALL_BLOCKS */
-    {imnand_protocol_cmd_with_bus_locator_and_uuid, not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
+	not_implemented_cmd},
 
     /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_BLOCK */
-    {imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id,
 	not_implemented_cmd},
 
     /* IMNAND_PROTOCOL_CMD_WRITE_DEVICE_PAGE */
-    {imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id,
 	not_implemented_cmd},
 
     /* IMNAND_PROTOCOL_CMD_READ_DEVICE_PAGE */
-    {imnand_protocol_cmd_with_bus_locator_and_uuid_and_item_id,
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id,
 	not_implemented_cmd},
 };
 

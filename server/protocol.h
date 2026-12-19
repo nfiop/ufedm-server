@@ -57,19 +57,21 @@ enum imnand_protocol_cmd {
  * http2://server:port/ping
  * http2://server:port/query_platform
  * http2://server:port/query_devices
- * http2://server:port/query_device/DEV_ID_LOCATOR
+ * http2://server:port/query_device/BUS_ID_LOCATOR/SLOT_ID
  *
- * http2://server:port/load_mtd/DEV_ID_LOCATOR/UUID
- * http2://server:port/unload_mtd/DEV_ID_LOCATOR/UUID
- * http2://server:port/reload_mtd/DEV_ID_LOCATOR/UUID
+ * http2://server:port/load_mtd/BUS_ID_LOCATOR/SLOT_ID/UUID
+ * http2://server:port/unload_mtd/BUS_ID_LOCATOR/SLOT_ID/UUID
+ * http2://server:port/reload_mtd/BUS_ID_LOCATOR/SLOT_ID/UUID
  *
- * http2://server:port/erase_all_blocks/DEV_ID_LOCATOR/UUID
- * http2://server:port/erase_block/DEV_ID_LOCATOR/UUID/BLOCK_ID
- * http2://server:port/write_page/DEV_ID_LOCATOR/UUID/PAGE_ID
- * http2://server:port/read_page/DEV_ID_LOCATOR/UUID/PAGE_ID
+ * http2://server:port/erase_all_blocks/BUS_ID_LOCATOR/SLOT_ID/UUID
+ * http2://server:port/erase_block/BUS_ID_LOCATOR/UUID/SLOT_ID/BLOCK_ID
+ * http2://server:port/write_page/BUS_ID_LOCATOR/SLOT_ID/UUID/PAGE_ID
+ * http2://server:port/read_page/BUS_ID_LOCATOR/SLOT_ID/UUID/PAGE_ID
  *
- * A DEV_ID_LOCATOR is actually splitted to 2 parameters in the URL -
+ * A BUS_ID_LOCATOR is actually splitted to 2 parameters in the URL -
  * the bus type and bus number.
+ *
+ * A SLOT_ID is an increasing number from 0 up until the max slots on the bus.
  *
  * A UUID helps ensure that we address the correct device - in case of
  * device swapping (hot-swap/hotplug scenario), we must warn the user
@@ -81,7 +83,8 @@ enum imnand_protocol_cmd {
 struct imnand_request {
 	enum imnand_protocol_cmd cmd;
 
-	nand_bus_locator_t dev_id_locator;
+	nand_bus_locator_t bus_id_locator;
+	idx_t slot_idx;
 	uuid_v4_t dev_uuid;
 
 	/* Either a block or page ID */
