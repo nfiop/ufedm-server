@@ -437,7 +437,7 @@ static http_res_code_t parse_path(request_t *r)
 	return cmd_parse ? HTTP2_RES_CODE_BAD_REQUEST : HTTP2_RES_CODE_OK;
 }
 
-static const char *internal_error_str = "Internal Error\n";
+static const char internal_error_str[] = "Internal Error\n";
 
 static void decline_job_with_error_response(
     job_t *job, http_res_code_t res_code)
@@ -507,7 +507,8 @@ static void decline_job_with_error_response(
 
 	if (formatted_len < 0) {
 		job->result = (char8_t *)strdup(internal_error_str);
-		job->result_len = job->result ? sizeof(internal_error_str) : 0;
+		job->result_len =
+		    job->result ? sizeof(internal_error_str) - 1 : 0;
 		job->http_response_code = HTTP2_RES_CODE_INTERNAL_ERROR;
 		return;
 	}
