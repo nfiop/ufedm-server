@@ -162,8 +162,7 @@ static errno_t nand_bus_base_init(struct nand_bus *bus,
 
 	bus->intf_type = intf_type;
 	bus->id = GLOBAL_PLATFORM_GET_NEW_BUS_INDEX();
-	bus->unique_id =
-	    (uint64_t)locator.bus_num | ((uint64_t)(locator.bus_type) << 32);
+	bus->unique_id = nand_bus_locator_to_u64(&locator);
 
 	return 0;
 free_bus_slots:
@@ -180,8 +179,7 @@ void platform_detach_nand_bus(
 	struct nand_bus bus;
 	void *hashmap_ret;
 
-	bus.unique_id =
-	    (uint64_t)locator->bus_num | ((uint64_t)(locator->bus_type) << 32);
+	bus.unique_id = nand_bus_locator_to_u64(locator);
 
 	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
 
@@ -433,8 +431,7 @@ static errno_t find_nand_bus_locked(struct platform *platform,
 	struct nand_bus bus;
 	void *hashmap_ret;
 
-	bus.unique_id =
-	    (uint64_t)locator->bus_num | ((uint64_t)(locator->bus_type) << 32);
+	bus.unique_id = nand_bus_locator_to_u64(locator);
 
 	hashmap_ret = (void *)hashmap_get(platform->bus_adapters, &bus);
 	if (!hashmap_ret)
@@ -666,19 +663,23 @@ static bool scan_adapters_map_entries(const void *item, void *udata)
 {
 	size_t slot_idx;
 	UsefulBufC name_text;
+	nand_bus_locator_t locator;
 	struct nand_device_bus_slot *slot;
 	QCBOREncodeContext *ctx = udata;
 	const struct nand_bus *bus = item;
 
 	QCBOREncode_OpenMap(ctx);
 
+	u64_to_nand_bus_locator(&locator, bus->unique_id);
+
 	/* Add fields to the nested object */
 	QCBOREncode_AddInt64ToMapSZ(ctx, "id", bus->id);
-	QCBOREncode_AddInt64ToMapSZ(ctx, "uniq_id", bus->unique_id);
-
 	name_text.ptr = bus->uniq_name;
 	name_text.len = strlen(bus->uniq_name);
 	QCBOREncode_AddTextToMapSZ(ctx, "name", name_text);
+	QCBOREncode_AddInt64ToMapSZ(
+	    ctx, "bus_type", (uint64_t)locator.bus_type);
+	QCBOREncode_AddInt64ToMapSZ(ctx, "bus_num", (uint64_t)locator.bus_num);
 
 	QCBOREncode_AddInt64ToMapSZ(ctx, "slots_num", bus->slots_num);
 

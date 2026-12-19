@@ -8,6 +8,9 @@
 
 #include "common/types.h"
 
+#include <limits.h>
+#include <stddef.h>
+
 struct nand_device_geometry {
 	size_param_t page_data_size;
 	size_param_t page_oob_size;
@@ -27,5 +30,19 @@ typedef struct {
 	nand_bus_type_t bus_type;
 	idx_t bus_num;
 } nand_bus_locator_t;
+
+static inline uint64_t nand_bus_locator_to_u64(
+    const nand_bus_locator_t *locator)
+{
+	return (uint64_t)locator->bus_num |
+	       ((uint64_t)(locator->bus_type) << 32);
+}
+
+static inline void u64_to_nand_bus_locator(
+    nand_bus_locator_t *locator, uint64_t value)
+{
+	locator->bus_num = value & UINT32_MAX;
+	locator->bus_type = (value >> 32) & UINT32_MAX;
+}
 
 #endif
