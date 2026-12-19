@@ -34,6 +34,16 @@
 /* Connections beyond this are accepted and closed at once. */
 #define MAX_CLIENTS 128
 
+#define READ_BUFFER_SIZE (64 * 1024)
+
+/*
+ * Output is coalesced into writes of about this size, and once this much is
+ * queued and not yet sent, we stop producing more and stop reading from the
+ * peer until it drains (a peer that never reads can't make us buffer more).
+ */
+#define WRITE_COALESCE_SIZE (16 * 1024)
+#define WRITE_QUEUE_HIGH_WATERMARK (256 * 1024)
+
 #define ARRAY_LEN(__a) (sizeof(__a) / sizeof((__a)[0]))
 
 #define MAKE_NV(__name, __value, __value_len)                                  \
@@ -53,6 +63,11 @@ static nghttp2_session_callbacks *s_callbacks;
 
 static client_t *s_clients;
 static size_t s_num_clients;
+
+static void flush_http2(client_t *c);
+static void alloc_buffer(
+    uv_handle_t *handle, size_t suggested_size, uv_buf_t *buf);
+static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf);
 
 static uv_stream_t *client_stream(client_t *c)
 {
@@ -160,6 +175,7 @@ static void client_free(client_t *c)
 		stream_ctx_free(s);
 	}
 
+	free(c->read_buf);
 	free(c);
 }
 
@@ -242,54 +258,137 @@ static void on_write_done(uv_write_t *req, int status)
 	free(wr->data);
 	free(wr);
 
-	if (status < 0 && !c->closing)
+	if (c->closing)
+		return;
+
+	if (status < 0) {
 		close_client(c);
+		return;
+	}
+
+	/* Output drained: produce more, and resume reading if paused. */
+	flush_http2(c);
+}
+
+/* Takes ownership of data. */
+static int queue_write(client_t *c, char *data, size_t len)
+{
+	int rv;
+	uv_buf_t buf;
+	write_request_t *wr = zalloc_obj(wr);
+
+	if (!wr) {
+		free(data);
+		return UV_ENOMEM;
+	}
+
+	wr->data = data;
+	buf = uv_buf_init(data, (unsigned int)len);
+
+	rv = uv_write(&wr->req, client_stream(c), &buf, 1, on_write_done);
+	if (rv < 0) {
+		free(wr->data);
+		free(wr);
+	}
+
+	return rv;
+}
+
+/*
+ * Applies backpressure, and closes the connection once nghttp2 has nothing
+ * more to read or write (GOAWAY sent or received and all streams done).
+ */
+static void update_client_state(client_t *c)
+{
+	int rv;
+	uv_stream_t *s = client_stream(c);
+	size_t queued = uv_stream_get_write_queue_size(s);
+
+	if (!nghttp2_session_want_read(c->session) &&
+	    !nghttp2_session_want_write(c->session)) {
+		/* Let what is queued (such as a GOAWAY) go out first. */
+		if (queued == 0)
+			close_client(c);
+		return;
+	}
+
+	if (queued >= WRITE_QUEUE_HIGH_WATERMARK) {
+		if (!c->read_paused) {
+			uv_read_stop(s);
+			c->read_paused = true;
+		}
+	} else if (c->read_paused) {
+		c->read_paused = false;
+		rv = uv_read_start(s, alloc_buffer, on_read);
+		if (rv < 0) {
+			LOG_ERROR("uv_read_start failed: %s\n", uv_strerror(rv));
+			close_client(c);
+		}
+	}
 }
 
 static void flush_http2(client_t *c)
 {
-	int rv;
 	uv_stream_t *s;
 	const uint8_t *data;
-	write_request_t *wr;
 	nghttp2_ssize len;
+	char *out = NULL;
+	char *grown;
+	size_t out_len = 0;
+	size_t out_cap = 0;
 
 	if (c->closing)
 		return;
 
 	s = client_stream(c);
 
-	while ((len = nghttp2_session_mem_send2(c->session, &data)) > 0) {
-		wr = zalloc_obj(wr);
-
-		if (!wr) {
+	while (uv_stream_get_write_queue_size(s) + out_len <
+	       WRITE_QUEUE_HIGH_WATERMARK) {
+		len = nghttp2_session_mem_send2(c->session, &data);
+		if (len < 0) {
+			LOG_ERROR("nghttp2_session_mem_send2 failed: %s\n",
+			    nghttp2_strerror((int)len));
+			free(out);
 			close_client(c);
 			return;
 		}
 
-		wr->data = malloc((size_t)len);
+		if (len == 0)
+			break;
 
-		if (!wr->data) {
-			free(wr);
-			close_client(c);
-			return;
+		if (out_len + (size_t)len > out_cap) {
+			out_cap = out_len + (size_t)len;
+			if (out_cap < WRITE_COALESCE_SIZE)
+				out_cap = WRITE_COALESCE_SIZE;
+			grown = realloc(out, out_cap);
+			if (!grown) {
+				free(out);
+				close_client(c);
+				return;
+			}
+			out = grown;
 		}
 
-		memcpy(wr->data, data, (size_t)len);
+		/* data is only valid until the next mem_send2 call */
+		memcpy(out + out_len, data, (size_t)len);
+		out_len += (size_t)len;
 
-		uv_buf_t buf = uv_buf_init(wr->data, (unsigned int)len);
-
-		rv = uv_write(&wr->req, s, &buf, 1, on_write_done);
-		if (rv < 0) {
-			free(wr->data);
-			free(wr);
-			close_client(c);
-			return;
+		if (out_len >= WRITE_COALESCE_SIZE) {
+			if (queue_write(c, out, out_len) < 0) {
+				close_client(c);
+				return;
+			}
+			out = NULL;
+			out_len = out_cap = 0;
 		}
 	}
 
-	if (len < 0)
+	if (out_len && queue_write(c, out, out_len) < 0) {
 		close_client(c);
+		return;
+	}
+
+	update_client_state(c);
 }
 
 /*
@@ -685,9 +784,16 @@ static int on_frame_recv(
 static void alloc_buffer(
     uv_handle_t *handle, size_t suggested_size, uv_buf_t *buf)
 {
-	UNUSED(handle);
-	buf->base = malloc(suggested_size);
-	buf->len = buf->base ? suggested_size : 0;
+	client_t *c = handle->data;
+
+	UNUSED(suggested_size);
+
+	/*
+	 * One read is in flight per client, and nghttp2 copies whatever it
+	 * keeps, so the client's buffer is reused for every read.
+	 */
+	buf->base = c->read_buf;
+	buf->len = READ_BUFFER_SIZE;
 }
 
 static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf)
@@ -696,25 +802,24 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf)
 	client_t *c = stream->data;
 
 	if (nread < 0) {
-		free(buf->base);
 		close_client(c);
 		return;
 	}
 
-	if (nread > 0) {
-		rv = nghttp2_session_mem_recv2(
-		    c->session, (const uint8_t *)buf->base, (size_t)nread);
+	if (nread == 0)
+		return;
 
-		if (rv < 0 || rv != nread) {
-			free(buf->base);
-			close_client(c);
-			return;
-		}
+	rv = nghttp2_session_mem_recv2(
+	    c->session, (const uint8_t *)buf->base, (size_t)nread);
 
-		flush_http2(c);
+	if (rv < 0 || rv != nread) {
+		LOG_ERROR("nghttp2_session_mem_recv2 failed: %s\n",
+		    rv < 0 ? nghttp2_strerror((int)rv) : "short read");
+		close_client(c);
+		return;
 	}
 
-	free(buf->base);
+	flush_http2(c);
 }
 
 /* For both the TCP and the UNIX socket listeners. */
@@ -767,6 +872,12 @@ static void on_connection(uv_stream_t *server, int status)
 	if (s_num_clients > MAX_CLIENTS) {
 		LOG_ERROR("Too many clients (%d), refusing connection\n",
 		    MAX_CLIENTS);
+		close_client(c);
+		return;
+	}
+
+	c->read_buf = malloc(READ_BUFFER_SIZE);
+	if (!c->read_buf) {
 		close_client(c);
 		return;
 	}

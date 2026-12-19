@@ -7,6 +7,7 @@
 #define __SERVER__MAIN__H__
 
 #include <stdatomic.h>
+#include <stdbool.h>
 
 #include "common/errno.h"
 
@@ -90,6 +91,8 @@ struct client {
 	nghttp2_session *session;
 
 	int closing;
+	/* Reading is stopped because too much output is waiting to be sent. */
+	bool read_paused;
 
 	/*
 	 * One ref for the uv handle (dropped by its close callback) and one per
@@ -97,6 +100,7 @@ struct client {
 	 */
 	atomic_uint refs;
 
+	char *read_buf;
 	stream_ctx_t *streams;
 	job_t *jobs;
 
