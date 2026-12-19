@@ -734,11 +734,12 @@ errno_t server_main(const struct server_context *context)
 {
 	int uv_ret;
 	errno_t rc;
-	volatile sig_atomic_t exit_flag;
+	/* Set before the handler is registered, so no early signal is lost. */
+	volatile sig_atomic_t exit_flag = 0;
 	uv_loop_t loop;
 	uv_async_t stop_async;
 
-	if (!(context->has_tcp4_transport || context->has_tcp4_transport ||
+	if (!(context->has_tcp4_transport || context->has_tcp6_transport ||
 		context->has_unix_transport)) {
 		LOG_ERROR("No server will be initialized\n");
 		rc = -EINVAL;
@@ -797,14 +798,13 @@ errno_t server_main(const struct server_context *context)
 		s_server_unix_initialized = true;
 	}
 
+	/* pthread_create returns the error number, it doesn't set errno. */
 	rc = pthread_create(&s_worker, NULL, loop_thread, NULL);
 	if (rc != 0) {
-		LOG_ERROR("Thread creation failed: %s\n", strerror(errno));
-		rc = -errno;
+		LOG_ERROR("Thread creation failed: %s\n", strerror(rc));
+		rc = -rc;
 		goto destroy_unix_server;
 	}
-
-	exit_flag = 0;
 
 	while (1) {
 		if (exit_flag == 1)
