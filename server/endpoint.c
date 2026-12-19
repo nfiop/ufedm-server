@@ -218,7 +218,7 @@ static void encode_device_object_locked(
 	QCBOREncode_CloseMap(ctx);
 }
 
-static errno_t query_device_cmd_on_find(struct nand_device *device, void *udata)
+static errno_t query_device_on_find(struct nand_device *device, void *udata)
 {
 	errno_t rc;
 	QCBOREncodeContext ctx;
@@ -269,20 +269,14 @@ exit:
 	return rc;
 }
 
-static http_res_code_t query_device_cmd(
-    request_t *r, char8_t **buf, size_t *buf_size)
+static http_res_code_t find_nand_device_and_dispatch_cb(request_t *r,
+    void *udata, errno_t (*on_find_cb)(struct nand_device *device, void *udata))
 {
 	errno_t rc;
 	http_res_code_t res_code;
-	struct query_device_cmd_context context;
-
-	if (r->body_len != 0)
-		return HTTP2_RES_CODE_BAD_REQUEST;
-
-	context.slot_idx = r->request_details.slot_idx;
 	rc = GLOBAL_PLATFORM_LOCATE_NAND_DEVICE(
 	    &r->request_details.bus_id_locator, r->request_details.slot_idx,
-	    &context, query_device_cmd_on_find);
+	    udata, on_find_cb);
 	if (rc < 0) {
 		if (rc == -ENOENT)
 			res_code = HTTP2_RES_CODE_NOT_FOUND;
@@ -290,8 +284,27 @@ static http_res_code_t query_device_cmd(
 			res_code = HTTP2_RES_CODE_RANGE_NOT_SATISFIABLE;
 		else
 			res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
-		goto exit;
+	} else {
+		res_code = HTTP2_RES_CODE_OK;
 	}
+
+	return res_code;
+}
+
+static http_res_code_t query_device_cmd(
+    request_t *r, char8_t **buf, size_t *buf_size)
+{
+	http_res_code_t res_code;
+	struct query_device_cmd_context context;
+
+	if (r->body_len != 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	context.slot_idx = r->request_details.slot_idx;
+	res_code =
+	    find_nand_device_and_dispatch_cb(r, &context, query_device_on_find);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
 
 	*buf_size = context.outbuf.length;
 	*buf = context.outbuf.buf;
