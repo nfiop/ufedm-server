@@ -16,6 +16,7 @@
 #endif
 
 /* Used in struct platform */
+#include "ufedmd-common/byte_buffer.h"
 #include "ufedmd-common/hashmap.h"
 
 /* For loading of MTD configuration, we simply use Jansson directly */
@@ -261,6 +262,9 @@ errno_t platform_attach_nand_bus(struct platform *platform,
 void platform_detach_nand_bus(
     struct platform *platform, const nand_bus_locator_t *locator);
 
+errno_t platform_encode_qcbor_devices_map(
+    struct platform *platform, struct byte_buffer *buf);
+
 errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
     char *chip_name, char *vendor_name,
     const struct nand_device_geometry *geometry,
@@ -279,5 +283,7 @@ errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
     __bus_locator, __slot_id, __new_device, __priv, __priv_destroy)            \
 	nand_bus_attach_device(&g_platform, __bus_locator, __slot_id,          \
 	    __new_device, __priv, __priv_destroy)
+#define GLOBAL_PLATFORM_ENCODE_DEVICES_MAP(__buf)                              \
+	platform_encode_qcbor_devices_map(&g_platform, __buf)
 
 #endif

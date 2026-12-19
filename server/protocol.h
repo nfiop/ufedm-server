@@ -28,12 +28,11 @@ enum imnand_protocol_cmd {
 	 * uses.
 	 */
 	IMNAND_PROTOCOL_CMD_PING = 0,
-	IMNAND_PROTOCOL_CMD_QUERY_PLATFORM = 1,
+	IMNAND_PROTOCOL_CMD_QUERY_PLATFORM,
 
 	/* Generic commands for detection, etc */
-	IMNAND_PROTOCOL_CMD_QUERY_DEVICES = 2,
-	IMNAND_PROTOCOL_CMD_QUERY_DRIVERS = 3,
-	IMNAND_PROTOCOL_CMD_QUERY_DEVICE = 4,
+	IMNAND_PROTOCOL_CMD_QUERY_DEVICES,
+	IMNAND_PROTOCOL_CMD_QUERY_DEVICE,
 
 	/* Configuration commands -
 	 * Loading configuration implictly takes a lock (i.e. ownership) over
@@ -41,24 +40,23 @@ enum imnand_protocol_cmd {
 	 * Reloading does unload and load in one command, without releasing the
 	 * lock.
 	 */
-	IMNAND_PROTOCOL_CMD_LOAD_MTD_CONFIGURATION = 5,
-	IMNAND_PROTOCOL_CMD_UNLOAD_MTD_CONFIGURATION = 6,
-	IMNAND_PROTOCOL_CMD_RELOAD_MTD_CONFIGURATION = 7,
+	IMNAND_PROTOCOL_CMD_LOAD_MTD_CONFIGURATION,
+	IMNAND_PROTOCOL_CMD_UNLOAD_MTD_CONFIGURATION,
+	IMNAND_PROTOCOL_CMD_RELOAD_MTD_CONFIGURATION,
 
 	/* I/O commands */
-	IMNAND_PROTOCOL_CMD_ERASE_DEVICE_ALL_BLOCKS = 8,
-	IMNAND_PROTOCOL_CMD_ERASE_DEVICE_BLOCK = 9,
-	IMNAND_PROTOCOL_CMD_WRITE_DEVICE_PAGE = 10,
-	IMNAND_PROTOCOL_CMD_READ_DEVICE_PAGE = 11,
+	IMNAND_PROTOCOL_CMD_ERASE_DEVICE_ALL_BLOCKS,
+	IMNAND_PROTOCOL_CMD_ERASE_DEVICE_BLOCK,
+	IMNAND_PROTOCOL_CMD_WRITE_DEVICE_PAGE,
+	IMNAND_PROTOCOL_CMD_READ_DEVICE_PAGE,
 
-	__IMNAND_PROTOCOL_LAST_INDEX = 12,
+	__IMNAND_PROTOCOL_LAST_INDEX,
 };
 
 /* We map the following "URLs" to ImNAND requests -
  * http2://server:port/ping
  * http2://server:port/query_platform
  * http2://server:port/query_devices
- * http2://server:port/query_drivers
  * http2://server:port/query_device/DEV_ID_LOCATOR
  *
  * http2://server:port/load_mtd/DEV_ID_LOCATOR/UUID

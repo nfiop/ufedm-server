@@ -17,6 +17,9 @@
 #include "ufedmd-common/ints.h"
 #include "ufedmd-common/macros.h"
 
+/* Imported from QCBOR */
+#include "qcbor/qcbor.h"
+
 static idx_t get_new_bus_index(struct platform *platform)
 {
 	idx_t tmp;
@@ -591,5 +594,138 @@ errno_t nand_bus_attach_device(struct platform *platform,
 destroy_device:
 	destroy_nand_device(new_dev);
 exit:
+	return rc;
+}
+
+static void encode_device(
+    QCBOREncodeContext *ctx, const struct nand_device *device, size_t slot_idx)
+{
+	UsefulBufC name_text;
+
+	name_text.ptr = device->chip_name;
+	name_text.len = strlen(device->chip_name);
+	QCBOREncode_AddTextToMapSZ(ctx, "chip_name", name_text);
+
+	name_text.ptr = device->vendor_name;
+	name_text.len = strlen(device->vendor_name);
+	QCBOREncode_AddTextToMapSZ(ctx, "vendor_name", name_text);
+
+	QCBOREncode_AddInt64ToMapSZ(ctx, "slot_idx", slot_idx);
+	QCBOREncode_AddInt64ToMapSZ(ctx, "pages_count", device->pages_count);
+	QCBOREncode_AddInt64ToMapSZ(
+	    ctx, "eraseblocks_count", device->eraseblocks_count);
+	QCBOREncode_AddInt64ToMapSZ(ctx, "page_data_size",
+	    device->total_page_size - device->page_oob_size);
+	QCBOREncode_AddInt64ToMapSZ(
+	    ctx, "page_oob_size", device->page_oob_size);
+	QCBOREncode_AddInt64ToMapSZ(
+	    ctx, "total_data_size", device->total_data_size);
+}
+
+static bool scan_adapters_map_entries(const void *item, void *udata)
+{
+	size_t slot_idx;
+	UsefulBufC name_text;
+	struct nand_device_bus_slot *slot;
+	QCBOREncodeContext *ctx = udata;
+	const struct nand_bus *bus = item;
+
+	QCBOREncode_OpenMap(ctx);
+
+	/* Add fields to the nested object */
+	QCBOREncode_AddInt64ToMapSZ(ctx, "id", bus->id);
+	QCBOREncode_AddInt64ToMapSZ(ctx, "uniq_id", bus->unique_id);
+
+	name_text.ptr = bus->uniq_name;
+	name_text.len = strlen(bus->uniq_name);
+	QCBOREncode_AddTextToMapSZ(ctx, "name", name_text);
+
+	QCBOREncode_AddInt64ToMapSZ(ctx, "slots_num", bus->slots_num);
+
+	QCBOREncode_OpenArrayInMapSZ(ctx, "devices");
+	for (slot_idx = 0; slot_idx < bus->slots_num; slot_idx++) {
+		slot = bus->slots[slot_idx];
+		pthread_rwlock_rdlock(&slot->device_lock);
+		if (slot->device) {
+			QCBOREncode_OpenMap(ctx);
+			encode_device(ctx, slot->device, slot_idx);
+			/* Close the nested object */
+			QCBOREncode_CloseMap(ctx);
+		}
+		pthread_rwlock_unlock(&slot->device_lock);
+	}
+	QCBOREncode_CloseArray(ctx);
+
+	/* Close the nested object */
+	QCBOREncode_CloseMap(ctx);
+
+	return true;
+}
+
+static void encode_adapters_map_locked(
+    QCBOREncodeContext *ctx, const struct hashmap *bus_adapters)
+{
+	QCBOREncode_OpenMap(ctx);
+	QCBOREncode_OpenArrayInMapSZ(ctx, "adapters");
+
+	for (size_t i = 0; i < hashmap_count(bus_adapters); i++) {
+		hashmap_scan((struct hashmap *)bus_adapters,
+		    scan_adapters_map_entries, ctx);
+	}
+
+	QCBOREncode_CloseArray(ctx);
+	QCBOREncode_CloseMap(ctx);
+}
+
+errno_t platform_encode_qcbor_devices_map(
+    struct platform *platform, struct byte_buffer *outbuf)
+{
+	errno_t rc;
+	QCBOREncodeContext ctx;
+	QCBORError err;
+	size_t required_size = 0;
+	UsefulBufC encoded;
+	UsefulBuf output;
+
+	outbuf->buf = NULL;
+	outbuf->length = 0;
+
+	pthread_rwlock_rdlock(&platform->bus_adapters_lock);
+
+	/* First pass - calculate a size */
+	QCBOREncode_Init(&ctx, SizeCalculateUsefulBuf);
+
+	encode_adapters_map_locked(&ctx, platform->bus_adapters);
+	err = QCBOREncode_FinishGetSize(&ctx, &required_size);
+	if (err != QCBOR_SUCCESS) {
+		rc = -EFAULT; // FIXME: Is this correct?
+		goto exit;
+	}
+
+	/* Second pass - actually encode to a known buffer */
+	outbuf->buf = malloc(required_size);
+	if (!outbuf->buf) {
+		rc = -ENOMEM;
+		goto exit;
+	}
+
+	output.ptr = outbuf->buf;
+	output.len = required_size;
+	QCBOREncode_Init(&ctx, output);
+	encode_adapters_map_locked(&ctx, platform->bus_adapters);
+
+	err = QCBOREncode_Finish(&ctx, &encoded);
+
+	if (err != QCBOR_SUCCESS) {
+		free(outbuf->buf);
+		rc = -EFAULT; // FIXME: Is this correct?
+		goto exit;
+	}
+
+	outbuf->length = required_size;
+	rc = 0;
+
+exit:
+	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 	return rc;
 }

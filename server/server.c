@@ -428,7 +428,7 @@ static http_res_code_t ping_cmd(request_t *r, char8_t **buf, size_t *buf_size)
 	int formatted_len;
 	char tmp_buf[MAX_NAME_LEN];
 	if (r->body_len != 0)
-		return -EINVAL;
+		return HTTP2_RES_CODE_BAD_REQUEST;
 
 	formatted_len = snprintf(tmp_buf, sizeof(tmp_buf), VERSION_STRING "\n",
 	    VERSION_PROGRAM_NAME, VERSION_MAJOR_NUM, VERSION_SUBMAJOR_NUM,
@@ -450,7 +450,7 @@ static http_res_code_t query_platform_cmd(
 	char tmp_buf[MAX_NAME_LEN];
 
 	if (r->body_len != 0)
-		return -EINVAL;
+		return HTTP2_RES_CODE_BAD_REQUEST;
 
 	formatted_len = snprintf(tmp_buf, sizeof(tmp_buf), "%s %s %zu-bit\n",
 	    GLOBAL_PLATFORM_FIELD(os_name),
@@ -464,6 +464,27 @@ static http_res_code_t query_platform_cmd(
 		return HTTP2_RES_CODE_INTERNAL_ERROR;
 	*buf_size = formatted_len;
 	return HTTP2_RES_CODE_OK;
+}
+
+static http_res_code_t query_devices_cmd(
+    request_t *r, char8_t **buf, size_t *buf_size)
+{
+	http_res_code_t res_code;
+	struct byte_buffer tmpbuf;
+
+	if (r->body_len != 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	if (GLOBAL_PLATFORM_ENCODE_DEVICES_MAP(&tmpbuf) < 0) {
+		res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
+		goto exit;
+	}
+
+	*buf_size = tmpbuf.length;
+	*buf = tmpbuf.buf;
+	res_code = HTTP2_RES_CODE_OK;
+exit:
+	return res_code;
 }
 
 static http_res_code_t not_implemented_cmd(
@@ -492,8 +513,6 @@ static bool parse_cmd_in_path(const char *path, enum imnand_protocol_cmd *cmdp)
 	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_PLATFORM, "query_platform", path);
 	TRY_MATCH_CMD_KEY(
 	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_DEVICES, "query_devices", path);
-	TRY_MATCH_CMD_KEY(
-	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_DRIVERS, "query_drivers", path);
 	TRY_MATCH_CMD_KEY(
 	    cmdp, IMNAND_PROTOCOL_CMD_QUERY_DEVICE, "query_device", path);
 	TRY_MATCH_CMD_KEY(
@@ -524,9 +543,7 @@ static struct cmd_parser cmds[__IMNAND_PROTOCOL_LAST_INDEX] = {
     /* IMNAND_PROTOCOL_CMD_QUERY_PLATFORM */
     {NULL, query_platform_cmd},
     /* IMNAND_PROTOCOL_CMD_QUERY_DEVICES */
-    {NULL, not_implemented_cmd},
-    /* IMNAND_PROTOCOL_CMD_QUERY_DRIVERS */
-    {NULL, not_implemented_cmd},
+    {NULL, query_devices_cmd},
 
     /* IMNAND_PROTOCOL_CMD_QUERY_DEVICE */
     {imnand_protocol_cmd_with_bus_locator, not_implemented_cmd},
