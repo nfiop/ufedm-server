@@ -32,15 +32,29 @@ struct request {
 
 typedef struct request request_t;
 
-typedef struct response_context response_context_t;
-struct response_context {
+/*
+ * Per-stream state, set as the nghttp2 stream user data from the first
+ * HEADERS frame until on_stream_close frees it. Event-loop thread only.
+ */
+typedef struct stream_ctx stream_ctx_t;
+struct stream_ctx {
 	int32_t stream_id;
 
-	char8_t *body;
-	size_t body_len;
-	size_t offset;
+	/*
+	 * The request being received. Owned by the stream until it is handed
+	 * to a worker (then NULL): on_stream_close frees it if the stream ends
+	 * before that.
+	 */
+	request_t *request;
 
-	response_context_t *next;
+	/* The response body, once submitted. Read by read_response. */
+	char8_t *resp_body;
+	size_t resp_len;
+	size_t resp_off;
+
+	/* All open streams of a client, for cleanup when it disconnects. */
+	stream_ctx_t *prev;
+	stream_ctx_t *next;
 };
 
 enum client_conn_type {
@@ -59,7 +73,8 @@ struct client {
 
 	int closing;
 	atomic_uint refs;
-	response_context_t *responses;
+
+	stream_ctx_t *streams;
 };
 
 typedef struct client client_t;

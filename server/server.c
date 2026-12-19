@@ -34,25 +34,59 @@ static bool s_server_tcp4_initialized = false;
 static bool s_server_tcp6_initialized = false;
 
 
-static void free_client_resources(client_t *c)
+static void stream_ctx_link(client_t *c, stream_ctx_t *s)
 {
-	response_context_t *r;
-	if (c->session)
-		nghttp2_session_del(c->session);
+	s->prev = NULL;
+	s->next = c->streams;
+	if (c->streams)
+		c->streams->prev = s;
+	c->streams = s;
+}
 
-	r = c->responses;
+static void stream_ctx_unlink(client_t *c, stream_ctx_t *s)
+{
+	if (s->prev)
+		s->prev->next = s->next;
+	else
+		c->streams = s->next;
+	if (s->next)
+		s->next->prev = s->prev;
+	s->prev = s->next = NULL;
+}
 
-	while (r) {
-		response_context_t *next = r->next;
-		free(r->body);
-		free(r);
-		r = next;
-	}
+static void free_request(request_t *r)
+{
+	if (!r)
+		return;
+
+	free(r->body);
+	free(r);
+}
+
+static void stream_ctx_free(stream_ctx_t *s)
+{
+	free_request(s->request);
+	free(s->resp_body);
+	free(s);
 }
 
 static void client_free(client_t *c)
 {
-	free_client_resources(c);
+	stream_ctx_t *s, *next;
+
+	/*
+	 * nghttp2_session_del() doesn't call on_stream_close, so the streams
+	 * still open are freed here, once the session (which uses them as
+	 * data sources) is gone.
+	 */
+	if (c->session)
+		nghttp2_session_del(c->session);
+
+	for (s = c->streams; s; s = next) {
+		next = s->next;
+		stream_ctx_free(s);
+	}
+
 	free(c);
 }
 
@@ -89,15 +123,6 @@ static void close_client(client_t *c)
 	uv_close((uv_handle_t *)s, on_tcp_closed);
 }
 
-static void free_request(request_t *r)
-{
-	if (!r)
-		return;
-
-	free(r->body);
-	free(r);
-}
-
 static nghttp2_ssize read_response(nghttp2_session *session, int32_t stream_id,
     uint8_t *buf, size_t length, uint32_t *flags, nghttp2_data_source *source,
     void *user_data)
@@ -105,15 +130,16 @@ static nghttp2_ssize read_response(nghttp2_session *session, int32_t stream_id,
 	UNUSED(session);
 	UNUSED(stream_id);
 	UNUSED(user_data);
-	response_context_t *r = source->ptr;
+	stream_ctx_t *s = source->ptr;
 
-	size_t remaining = r->body_len - r->offset;
+	size_t remaining = s->resp_len - s->resp_off;
 	size_t n = remaining < length ? remaining : length;
 
-	memcpy(buf, r->body + r->offset, n);
-	r->offset += n;
+	if (n)
+		memcpy(buf, s->resp_body + s->resp_off, n);
+	s->resp_off += n;
 
-	if (r->offset == r->body_len)
+	if (s->resp_off == s->resp_len)
 		*flags |= NGHTTP2_DATA_FLAG_EOF;
 
 	return (nghttp2_ssize)n;
@@ -188,7 +214,7 @@ static void flush_http2(client_t *c)
 static void submit_response(client_t *c, int32_t stream_id,
     unsigned http_res_code, char8_t *body, size_t body_len)
 {
-	response_context_t *r;
+	stream_ctx_t *s;
 	uint8_t status_name[] = ":status";
 	char status_value[4];
 	uint8_t type_name[] = "content-type";
@@ -199,31 +225,29 @@ static void submit_response(client_t *c, int32_t stream_id,
 	    {status_name, (uint8_t *)status_value, 7, 3, NGHTTP2_NV_FLAG_NONE},
 	    {type_name, type_value, 12, 10, NGHTTP2_NV_FLAG_NONE}};
 
-	r = zalloc_obj(r);
-	if (!r) {
+	s = nghttp2_session_get_stream_user_data(c->session, stream_id);
+	if (!s) {
+		/* The stream is gone: the peer reset it while we worked. */
 		free(body);
-		close_client(c);
 		return;
 	}
 
-	r->stream_id = stream_id;
-	r->body = body;
-	r->body_len = body_len;
+	s->resp_body = body;
+	s->resp_len = body_len;
+	s->resp_off = 0;
 
-	nghttp2_data_provider provider = {
-	    .source.ptr = r, .read_callback = read_response};
+	nghttp2_data_provider2 provider = {
+	    .source.ptr = s, .read_callback = read_response};
 
-	int rv = nghttp2_submit_response(
+	int rv = nghttp2_submit_response2(
 	    c->session, stream_id, headers, 2, &provider);
 
 	if (rv != 0) {
-		free(r->body);
-		free(r);
+		free(s->resp_body);
+		s->resp_body = NULL;
+		s->resp_len = 0;
 		return;
 	}
-
-	r->next = c->responses;
-	c->responses = r;
 
 	flush_http2(c);
 }
@@ -232,25 +256,19 @@ static int on_stream_close(nghttp2_session *session, int32_t stream_id,
     uint32_t error_code, void *user_data)
 {
 	UNUSED(error_code);
-	UNUSED(session);
 
 	client_t *c = user_data;
+	stream_ctx_t *s = nghttp2_session_get_stream_user_data(session, stream_id);
 
-	response_context_t **p = &c->responses;
+	if (!s)
+		return 0;
 
-	while (*p) {
-		response_context_t *r = *p;
+	/* A job finishing later must find no stream to answer. */
+	nghttp2_session_set_stream_user_data(session, stream_id, NULL);
+	stream_ctx_unlink(c, s);
 
-		if (r->stream_id == stream_id) {
-			*p = r->next;
-
-			free(r->body);
-			free(r);
-			break;
-		}
-
-		p = &r->next;
-	}
+	/* Also frees a request that was never completed and dispatched. */
+	stream_ctx_free(s);
 
 	return 0;
 }
@@ -310,22 +328,35 @@ static void dispatch_request(client_t *c, request_t *r)
 static int on_begin_headers(
     nghttp2_session *session, const nghttp2_frame *frame, void *user_data)
 {
+	client_t *c = user_data;
+	stream_ctx_t *s;
 	request_t *r;
-	UNUSED(user_data);
 
-	if (frame->hd.type != NGHTTP2_HEADERS)
+	/* Only the request headers start a request, not trailers. */
+	if (frame->hd.type != NGHTTP2_HEADERS ||
+	    frame->headers.cat != NGHTTP2_HCAT_REQUEST)
 		return 0;
 
+	s = zalloc_obj(s);
 	r = zalloc_obj(r);
+	if (!s || !r)
+		goto fail;
 
-	if (!r)
-		return NGHTTP2_ERR_CALLBACK_FAILURE;
-
+	s->stream_id = frame->hd.stream_id;
+	s->request = r;
 	r->stream_id = frame->hd.stream_id;
 
-	nghttp2_session_set_stream_user_data(session, r->stream_id, r);
+	if (nghttp2_session_set_stream_user_data(session, s->stream_id, s) != 0)
+		goto fail;
+
+	stream_ctx_link(c, s);
 
 	return 0;
+fail:
+	free(r);
+	free(s);
+	/* Resets only this stream. */
+	return NGHTTP2_ERR_TEMPORAL_CALLBACK_FAILURE;
 }
 
 static int on_header(nghttp2_session *session, const nghttp2_frame *frame,
@@ -333,14 +364,22 @@ static int on_header(nghttp2_session *session, const nghttp2_frame *frame,
     uint8_t flags, void *user_data)
 {
 	size_t n;
-	request_t *r =
-	    nghttp2_session_get_stream_user_data(session, frame->hd.stream_id);
+	request_t *r;
+	stream_ctx_t *s;
 
 	UNUSED(flags);
 	UNUSED(user_data);
 
-	if (!r)
+	/* Trailers are ignored. */
+	if (frame->hd.type != NGHTTP2_HEADERS ||
+	    frame->headers.cat != NGHTTP2_HCAT_REQUEST)
 		return 0;
+
+	s = nghttp2_session_get_stream_user_data(session, frame->hd.stream_id);
+	if (!s || !s->request)
+		return 0;
+
+	r = s->request;
 
 	if (namelen == 7 && memcmp(name, ":method", 7) == 0) {
 		n = valuelen < sizeof(r->method) - 1 ? valuelen
@@ -368,13 +407,16 @@ static int on_data_chunk_recv(nghttp2_session *session, uint8_t flags,
     int32_t stream_id, const uint8_t *data, size_t len, void *user_data)
 {
 	char *new_body;
-	request_t *r = nghttp2_session_get_stream_user_data(session, stream_id);
+	request_t *r;
+	stream_ctx_t *s = nghttp2_session_get_stream_user_data(session, stream_id);
 
 	UNUSED(user_data);
 	UNUSED(flags);
 
-	if (!r)
+	if (!s || !s->request)
 		return 0;
+
+	r = s->request;
 
 	if (len > MAX_HTTP_BODY_SIZE_PER_REQUEST - r->body_len)
 		return NGHTTP2_ERR_CALLBACK_FAILURE;
@@ -397,6 +439,7 @@ static int on_frame_recv(
     nghttp2_session *session, const nghttp2_frame *frame, void *user_data)
 {
 	request_t *r;
+	stream_ctx_t *s;
 	client_t *c = user_data;
 
 	if (!(frame->hd.flags & NGHTTP2_FLAG_END_STREAM))
@@ -405,15 +448,16 @@ static int on_frame_recv(
 	if (frame->hd.type != NGHTTP2_HEADERS && frame->hd.type != NGHTTP2_DATA)
 		return 0;
 
-	r = nghttp2_session_get_stream_user_data(session, frame->hd.stream_id);
-	if (!r)
+	s = nghttp2_session_get_stream_user_data(session, frame->hd.stream_id);
+	if (!s || !s->request)
 		return 0;
+
 	/*
-	 * Transfer ownership to the worker.
-	 * The stream close callback must no longer free it.
+	 * Transfer ownership of the request to the worker. The stream context
+	 * stays, to carry the response.
 	 */
-	nghttp2_session_set_stream_user_data(
-	    session, frame->hd.stream_id, NULL);
+	r = s->request;
+	s->request = NULL;
 
 	dispatch_request(c, r);
 	return 0;
