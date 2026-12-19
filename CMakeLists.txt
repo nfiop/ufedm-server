@@ -16,6 +16,7 @@ message(STATUS "System: ${CMAKE_SYSTEM_NAME}")
 
 set(SERVER_SOURCES server/main.c
             server/params.c
+            server/endpoint.c
             server/hotplug_queue.c
             server/server.c
             server/signal_handler.c

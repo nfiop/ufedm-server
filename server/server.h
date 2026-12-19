@@ -3,12 +3,77 @@
  * Copyright (c) 2026 Liav A
  */
 
-#ifndef __SERVER__H__
-#define __SERVER__H__
+#ifndef __SERVER__MAIN__H__
+#define __SERVER__MAIN__H__
 
-#include "server/config/server_context.h"
+#include <stdatomic.h>
 
 #include "common/errno.h"
+
+/* Imported from compiled & installed libuv */
+#include "uv.h"
+
+/* Imported from compiled & installed libnghttp2 */
+#include "nghttp2/nghttp2.h"
+
+#include "server/config/server_context.h"
+#include "server/protocol.h"
+
+struct request {
+	int32_t stream_id;
+	char method[32];
+	char raw_path[1024];
+	char path[1024];
+	struct imnand_request request_details;
+
+	char *body;
+	size_t body_len;
+};
+
+typedef struct request request_t;
+
+typedef struct response_context response_context_t;
+struct response_context {
+	int32_t stream_id;
+
+	char8_t *body;
+	size_t body_len;
+	size_t offset;
+
+	response_context_t *next;
+};
+
+enum client_conn_type {
+	CLIENT_CONN_TYPE_TCP,
+	CLIENT_CONN_TYPE_PIPE,
+};
+
+struct client {
+	enum client_conn_type conn_type;
+	union {
+		uv_tcp_t tcp;
+		uv_pipe_t pipe;
+	};
+
+	nghttp2_session *session;
+
+	int closing;
+	atomic_uint refs;
+	response_context_t *responses;
+};
+
+typedef struct client client_t;
+
+typedef struct {
+	uv_work_t work;
+
+	client_t *client;
+	request_t *request;
+
+	unsigned http_response_code;
+	char8_t *result;
+	size_t result_len;
+} job_t;
 
 errno_t server_main(const struct server_context *context);
 
