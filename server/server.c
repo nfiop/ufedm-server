@@ -25,6 +25,15 @@
 
 #define MAX_HTTP_BODY_SIZE_PER_REQUEST (1024 * 1024)
 
+/*
+ * Advertised in SETTINGS: bounds the memory and worker time one connection can
+ * hold (each stream may buffer up to MAX_HTTP_BODY_SIZE_PER_REQUEST).
+ */
+#define MAX_CONCURRENT_STREAMS_PER_CLIENT 32
+
+/* Connections beyond this are accepted and closed at once. */
+#define MAX_CLIENTS 128
+
 #define ARRAY_LEN(__a) (sizeof(__a) / sizeof((__a)[0]))
 
 #define MAKE_NV(__name, __value, __value_len)                                  \
@@ -42,10 +51,37 @@ static bool s_server_tcp6_initialized = false;
 
 static nghttp2_session_callbacks *s_callbacks;
 
+static client_t *s_clients;
+static size_t s_num_clients;
+
 static uv_stream_t *client_stream(client_t *c)
 {
 	return (c->conn_type == CLIENT_CONN_TYPE_TCP) ? (uv_stream_t *)&c->tcp
 						      : (uv_stream_t *)&c->pipe;
+}
+
+/* Intrusive doubly-linked lists (event-loop thread only) */
+
+static void client_link(client_t *c)
+{
+	c->prev = NULL;
+	c->next = s_clients;
+	if (s_clients)
+		s_clients->prev = c;
+	s_clients = c;
+	s_num_clients++;
+}
+
+static void client_unlink(client_t *c)
+{
+	if (c->prev)
+		c->prev->next = c->next;
+	else
+		s_clients = c->next;
+	if (c->next)
+		c->next->prev = c->prev;
+	c->prev = c->next = NULL;
+	s_num_clients--;
 }
 
 static void stream_ctx_link(client_t *c, stream_ctx_t *s)
@@ -143,6 +179,8 @@ static inline void client_unref(client_t *client)
 static void on_client_closed(uv_handle_t *handle)
 {
 	client_t *c = handle->data;
+
+	client_unlink(c);
 
 	client_unref(c);
 }
@@ -595,6 +633,10 @@ static void on_connection(uv_stream_t *server, int status)
 {
 	int rv;
 	client_t *c;
+	nghttp2_settings_entry settings[] = {
+	    {NGHTTP2_SETTINGS_MAX_CONCURRENT_STREAMS,
+		MAX_CONCURRENT_STREAMS_PER_CLIENT},
+	};
 
 	if (status < 0) {
 		LOG_ERROR("Incoming connection failed: %s\n", uv_strerror(status));
@@ -623,11 +665,19 @@ static void on_connection(uv_stream_t *server, int status)
 	 */
 	atomic_init(&c->refs, 1);
 	((uv_handle_t *)client_stream(c))->data = c;
+	client_link(c);
 
 	/* From here on, close_client() does all the cleanup. */
 	rv = uv_accept(server, client_stream(c));
 	if (rv < 0) {
 		LOG_ERROR("uv_accept failed: %s\n", uv_strerror(rv));
+		close_client(c);
+		return;
+	}
+
+	if (s_num_clients > MAX_CLIENTS) {
+		LOG_ERROR("Too many clients (%d), refusing connection\n",
+		    MAX_CLIENTS);
 		close_client(c);
 		return;
 	}
@@ -641,7 +691,8 @@ static void on_connection(uv_stream_t *server, int status)
 		return;
 	}
 
-	rv = nghttp2_submit_settings(c->session, NGHTTP2_FLAG_NONE, NULL, 0);
+	rv = nghttp2_submit_settings(
+	    c->session, NGHTTP2_FLAG_NONE, settings, ARRAY_LEN(settings));
 	if (rv != 0) {
 		LOG_ERROR("nghttp2_submit_settings failed: %s\n",
 		    nghttp2_strerror(rv));

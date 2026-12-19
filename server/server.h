@@ -91,6 +91,10 @@ struct client {
 
 	stream_ctx_t *streams;
 	job_t *jobs;
+
+	/* All connected clients. */
+	client_t *prev;
+	client_t *next;
 };
 
 struct job {
