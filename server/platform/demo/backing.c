@@ -105,6 +105,7 @@ l_exit:
 static void unmap_file(struct emulated_nand_device_backing *backing)
 {
 	errno_t rc;
+	MAYBE_UNUSED(rc);
 #ifndef _WIN32 /* POSIX munmap is available */
 	rc = munmap(backing->buffer, backing->buf_total_size);
 #else
