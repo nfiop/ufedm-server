@@ -16,6 +16,8 @@
 #include "common/logger.h"
 #include "common/prog_opts.h"
 
+#include "server/version.h"
+
 static void print_usage(const char *prog)
 {
 	printf("Usage: %s [OPTIONS]\n"
@@ -65,7 +67,9 @@ errno_t parse_args(int argc, char **argv, bool *should_exit)
 			break;
 
 		case 'V':
-			printf("%s\n", "");
+			printf(VERSION_STRING "\n", VERSION_PROGRAM_NAME,
+			    VERSION_MAJOR_NUM, VERSION_SUBMAJOR_NUM,
+			    VERSION_MINOR_NUM);
 			*should_exit = true;
 			return 0;
 
