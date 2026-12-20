@@ -492,9 +492,16 @@ exit:
 	return rc;
 }
 
-errno_t nand_bus_locate_mutable_device(struct platform *platform,
+struct on_find_cb_param {
+	errno_t (*on_find_mutable)(struct nand_device *device, void *udata);
+	errno_t (*on_find_non_mutable)(
+	    const struct nand_device *device, void *udata);
+	bool use_mutable;
+};
+
+static errno_t __nand_bus_locate_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
-    errno_t (*on_find)(struct nand_device *device, void *udata))
+    struct on_find_cb_param *cb_func)
 {
 	errno_t rc;
 	struct nand_bus *bus;
@@ -514,13 +521,24 @@ errno_t nand_bus_locate_mutable_device(struct platform *platform,
 	slot = bus->slots[slot_id];
 
 	/* We might change the device, as required, so acquire the lock in
-	 * write mode.
+	 * write mode when use_mutable is set to true.
 	 */
-	pthread_rwlock_wrlock(&slot->device_lock);
-	if (slot->device)
-		rc = on_find(slot->device, udata);
-	else
-		rc = -ENOENT;
+	if (cb_func->use_mutable) {
+		pthread_rwlock_wrlock(&slot->device_lock);
+		if (slot->device)
+			rc = cb_func->on_find_mutable(slot->device, udata);
+		else
+			rc = -ENOENT;
+	} else {
+		pthread_rwlock_rdlock(&slot->device_lock);
+		if (slot->device)
+			rc = cb_func->on_find_non_mutable(slot->device, udata);
+		else
+			rc = -ENOENT;
+	}
+
+	/* Finally, unlock the lock - this is a shared pattern for both modes.
+	 */
 	pthread_rwlock_unlock(&slot->device_lock);
 
 exit:
@@ -532,33 +550,26 @@ errno_t nand_bus_locate_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
     errno_t (*on_find)(const struct nand_device *device, void *udata))
 {
-	errno_t rc;
-	struct nand_bus *bus;
-	struct nand_device_bus_slot *slot;
+	struct on_find_cb_param cb_param;
+	cb_param.use_mutable = false;
+	cb_param.on_find_non_mutable = on_find;
+	cb_param.on_find_mutable = NULL;
 
-	pthread_rwlock_rdlock(&platform->bus_adapters_lock);
+	return __nand_bus_locate_device(
+	    platform, locator, slot_id, udata, &cb_param);
+}
 
-	rc = find_nand_bus_locked(platform, locator, &bus);
-	if (rc < 0)
-		goto exit;
+errno_t nand_bus_locate_mutable_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
+    errno_t (*on_find)(struct nand_device *device, void *udata))
+{
+	struct on_find_cb_param cb_param;
+	cb_param.use_mutable = true;
+	cb_param.on_find_mutable = on_find;
+	cb_param.on_find_non_mutable = NULL;
 
-	if (slot_id >= bus->slots_num) {
-		rc = -ERANGE;
-		goto exit;
-	}
-
-	slot = bus->slots[slot_id];
-
-	pthread_rwlock_rdlock(&slot->device_lock);
-	if (slot->device)
-		rc = on_find(slot->device, udata);
-	else
-		rc = -ENOENT;
-	pthread_rwlock_unlock(&slot->device_lock);
-
-exit:
-	pthread_rwlock_unlock(&platform->bus_adapters_lock);
-	return rc;
+	return __nand_bus_locate_device(
+	    platform, locator, slot_id, udata, &cb_param);
 }
 
 static errno_t attach_device_to_bus_slot(
