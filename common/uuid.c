@@ -88,8 +88,8 @@ void uuid_v4_to_string(const uuid_v4_t *uuid, uuid_v4_string_t *new_str)
 	const uint8_t *b = uuid->bytes;
 
 	snprintf((char *)new_str->chars, sizeof(new_str->chars),
-	    "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%"
-	    "02x",
+	    "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x"
+	    "%02x",
 	    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10],
 	    b[11], b[12], b[13], b[14], b[15]);
 }
@@ -119,8 +119,12 @@ errno_t string_to_uuid_v4(const char *s, size_t len, uuid_v4_t *out)
 	size_t j, i;
 	static const size_t dash_positions[] = {8, 13, 18, 23};
 
-	if (!s || !out || len != 36)
+	/* Allow passing arrays with size of 37, if the last character is
+	 * the null terminator.
+	 */
+	if (!s || !out || (len != 36 && !(len == 37 && s[36] == '\0'))) {
 		return -EFAULT;
+	}
 
 	for (i = 0; i < 4; i++) {
 		if (s[dash_positions[i]] != '-')
