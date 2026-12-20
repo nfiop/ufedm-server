@@ -492,7 +492,7 @@ exit:
 	return rc;
 }
 
-errno_t nand_bus_locate_device(struct platform *platform,
+errno_t nand_bus_locate_mutable_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
     errno_t (*on_find)(struct nand_device *device, void *udata))
 {
@@ -500,7 +500,7 @@ errno_t nand_bus_locate_device(struct platform *platform,
 	struct nand_bus *bus;
 	struct nand_device_bus_slot *slot;
 
-	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
+	pthread_rwlock_rdlock(&platform->bus_adapters_lock);
 
 	rc = find_nand_bus_locked(platform, locator, &bus);
 	if (rc < 0)
@@ -513,7 +513,43 @@ errno_t nand_bus_locate_device(struct platform *platform,
 
 	slot = bus->slots[slot_id];
 
+	/* We might change the device, as required, so acquire the lock in
+	 * write mode.
+	 */
 	pthread_rwlock_wrlock(&slot->device_lock);
+	if (slot->device)
+		rc = on_find(slot->device, udata);
+	else
+		rc = -ENOENT;
+	pthread_rwlock_unlock(&slot->device_lock);
+
+exit:
+	pthread_rwlock_unlock(&platform->bus_adapters_lock);
+	return rc;
+}
+
+errno_t nand_bus_locate_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
+    errno_t (*on_find)(const struct nand_device *device, void *udata))
+{
+	errno_t rc;
+	struct nand_bus *bus;
+	struct nand_device_bus_slot *slot;
+
+	pthread_rwlock_rdlock(&platform->bus_adapters_lock);
+
+	rc = find_nand_bus_locked(platform, locator, &bus);
+	if (rc < 0)
+		goto exit;
+
+	if (slot_id >= bus->slots_num) {
+		rc = -ERANGE;
+		goto exit;
+	}
+
+	slot = bus->slots[slot_id];
+
+	pthread_rwlock_rdlock(&slot->device_lock);
 	if (slot->device)
 		rc = on_find(slot->device, udata);
 	else

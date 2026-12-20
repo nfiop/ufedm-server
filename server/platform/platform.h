@@ -264,6 +264,10 @@ errno_t nand_bus_detach_device(struct platform *platform,
 
 errno_t nand_bus_locate_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
+    errno_t (*on_find)(const struct nand_device *device, void *udata));
+
+errno_t nand_bus_locate_mutable_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
     errno_t (*on_find)(struct nand_device *device, void *udata));
 
 void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
@@ -298,6 +302,11 @@ errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
 #define GLOBAL_PLATFORM_LOCATE_NAND_DEVICE(                                    \
     __bus_locator, __slot_id, __udata, __on_find_cb)                           \
 	nand_bus_locate_device(                                                \
+	    &g_platform, __bus_locator, __slot_id, __udata, __on_find_cb)
+
+#define GLOBAL_PLATFORM_LOCATE_NAND_DEVICE_AS_MUTABLE(                         \
+    __bus_locator, __slot_id, __udata, __on_find_cb)                           \
+	nand_bus_locate_mutable_device(                                        \
 	    &g_platform, __bus_locator, __slot_id, __udata, __on_find_cb)
 
 #define GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(                                    \

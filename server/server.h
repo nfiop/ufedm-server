@@ -20,16 +20,19 @@
 #include "server/config/server_context.h"
 #include "server/protocol.h"
 
+struct request_body {
+	char *buf;
+	size_t len;
+	size_t cap;
+};
+
 struct request {
 	int32_t stream_id;
 	char method[32];
 	char raw_path[1024];
 	char path[1024];
 	struct imnand_request request_details;
-
-	char *body;
-	size_t body_len;
-	size_t body_cap;
+	struct request_body body;
 
 	/*
 	 * Non-zero when the request was rejected while being received (a

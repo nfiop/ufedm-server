@@ -183,7 +183,7 @@ static void free_request(request_t *r)
 	if (!r)
 		return;
 
-	free(r->body);
+	free(r->body.buf);
 	free(r);
 }
 
@@ -611,10 +611,10 @@ static void reject_request(request_t *r, unsigned http_res_code)
 		r->reject_code = http_res_code;
 
 	/* What was received so far won't be used. */
-	free(r->body);
-	r->body = NULL;
-	r->body_len = 0;
-	r->body_cap = 0;
+	free(r->body.buf);
+	r->body.buf = NULL;
+	r->body.len = 0;
+	r->body.cap = 0;
 }
 
 static int on_begin_headers(
@@ -721,11 +721,11 @@ static int on_header(nghttp2_session *session, const nghttp2_frame *frame,
 		}
 
 		/* Reserve the whole body up front. */
-		if (!r->reject_code && content_length > r->body_cap) {
-			new_body = realloc(r->body, (size_t)content_length);
+		if (!r->reject_code && content_length > r->body.cap) {
+			new_body = realloc(r->body.buf, (size_t)content_length);
 			if (new_body) {
-				r->body = new_body;
-				r->body_cap = (size_t)content_length;
+				r->body.buf = new_body;
+				r->body.cap = (size_t)content_length;
 			}
 		}
 	}
@@ -757,32 +757,32 @@ static int on_data_chunk_recv(nghttp2_session *session, uint8_t flags,
 	 * Only this stream is rejected (answered with 413 once the client is
 	 * done sending), not the whole connection.
 	 */
-	if (len > MAX_HTTP_BODY_SIZE_PER_REQUEST - r->body_len) {
+	if (len > MAX_HTTP_BODY_SIZE_PER_REQUEST - r->body.len) {
 		reject_request(r, HTTP2_RES_CODE_PAYLOAD_TOO_LARGE);
 		return 0;
 	}
 
-	if (r->body_len + len > r->body_cap) {
+	if (r->body.len + len > r->body.cap) {
 		/* Grow geometrically, not once per chunk. */
-		new_cap = r->body_cap ? r->body_cap * 2 : 4096;
-		if (new_cap < r->body_len + len)
-			new_cap = r->body_len + len;
+		new_cap = r->body.cap ? r->body.cap * 2 : 4096;
+		if (new_cap < r->body.len + len)
+			new_cap = r->body.len + len;
 		if (new_cap > MAX_HTTP_BODY_SIZE_PER_REQUEST)
 			new_cap = MAX_HTTP_BODY_SIZE_PER_REQUEST;
 
-		new_body = realloc(r->body, new_cap);
+		new_body = realloc(r->body.buf, new_cap);
 		if (!new_body) {
 			reject_request(r, HTTP2_RES_CODE_SERVICE_UNAVAILABLE);
 			return 0;
 		}
 
-		r->body = new_body;
-		r->body_cap = new_cap;
+		r->body.buf = new_body;
+		r->body.cap = new_cap;
 	}
 
-	memcpy(r->body + r->body_len, data, len);
+	memcpy(r->body.buf + r->body.len, data, len);
 
-	r->body_len += len;
+	r->body.len += len;
 
 	return 0;
 }

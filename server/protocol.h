@@ -21,6 +21,7 @@
 #define HTTP2_RES_CODE_PAYLOAD_TOO_LARGE (413)
 #define HTTP2_RES_CODE_URI_TOO_LONG (414)
 #define HTTP2_RES_CODE_SERVICE_UNAVAILABLE (503)
+#define HTTP2_RES_CODE_GONE (410)
 #define HTTP2_RES_CODE_OK (200)
 
 typedef unsigned http_res_code_t;

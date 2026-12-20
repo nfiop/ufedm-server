@@ -8,6 +8,7 @@
 #include "server/protocol.h"
 #include "server/version.h"
 
+#include "common/logger.h"
 #include "common/parse_int.h"
 
 /* Imported from libufedmd */
@@ -144,7 +145,7 @@ static http_res_code_t ping_cmd(request_t *r, char8_t **buf, size_t *buf_size)
 {
 	int formatted_len;
 	char tmp_buf[MAX_NAME_LEN];
-	if (r->body_len != 0)
+	if (r->body.len != 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
 	formatted_len = snprintf(tmp_buf, sizeof(tmp_buf), VERSION_STRING "\n",
@@ -166,7 +167,7 @@ static http_res_code_t query_platform_cmd(
 	int formatted_len;
 	char tmp_buf[MAX_NAME_LEN];
 
-	if (r->body_len != 0)
+	if (r->body.len != 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
 	formatted_len = snprintf(tmp_buf, sizeof(tmp_buf), "%s %s %zu-bit\n",
@@ -189,7 +190,7 @@ static http_res_code_t query_devices_cmd(
 	http_res_code_t res_code;
 	struct byte_buffer tmpbuf;
 
-	if (r->body_len != 0)
+	if (r->body.len != 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
 	if (GLOBAL_PLATFORM_ENCODE_DEVICES_MAP(&tmpbuf) < 0) {
@@ -210,7 +211,7 @@ struct query_device_cmd_context {
 };
 
 static void encode_device_object_locked(
-    QCBOREncodeContext *ctx, struct nand_device *device, idx_t slot_idx)
+    QCBOREncodeContext *ctx, const struct nand_device *device, idx_t slot_idx)
 {
 	QCBOREncode_OpenMap(ctx);
 	nand_device_encode_to_qcbor_map(ctx, device, slot_idx, true);
@@ -218,7 +219,8 @@ static void encode_device_object_locked(
 	QCBOREncode_CloseMap(ctx);
 }
 
-static errno_t query_device_on_find(struct nand_device *device, void *udata)
+static errno_t query_device_on_find(
+    const struct nand_device *device, void *udata)
 {
 	errno_t rc;
 	QCBOREncodeContext ctx;
@@ -269,26 +271,49 @@ exit:
 	return rc;
 }
 
+static inline http_res_code_t errno_to_http_res_code(errno_t rc)
+{
+	if (rc < 0) {
+		/* ENOENT is relatively close to 404 Not Found, and ENXIO is a
+		 * signal of a gone resource to the client, hence that is
+		 * represented by 410 Gone error code. 416 Range Not Satisfiable
+		 * is the closest match to ERANGE I found. Everything else might
+		 * be treated as internal server error (especially failed memory
+		 * allocation, etc). In any other case, a better error code
+		 * should be assigned and returned.
+		 */
+		if (rc == -ENOENT)
+			return HTTP2_RES_CODE_NOT_FOUND;
+		else if (rc == -ERANGE)
+			return HTTP2_RES_CODE_RANGE_NOT_SATISFIABLE;
+		else if (rc == -ENXIO)
+			return HTTP2_RES_CODE_GONE;
+		else if (rc == -ENOSYS)
+			return HTTP2_RES_CODE_NOT_IMPLEMENTED;
+		return HTTP2_RES_CODE_INTERNAL_ERROR;
+	}
+	return HTTP2_RES_CODE_OK;
+}
+
 static http_res_code_t find_nand_device_and_dispatch_cb(request_t *r,
-    void *udata, errno_t (*on_find_cb)(struct nand_device *device, void *udata))
+    void *udata,
+    errno_t (*on_find_cb)(const struct nand_device *device, void *udata))
 {
 	errno_t rc;
-	http_res_code_t res_code;
 	rc = GLOBAL_PLATFORM_LOCATE_NAND_DEVICE(
 	    &r->request_details.bus_id_locator, r->request_details.slot_idx,
 	    udata, on_find_cb);
-	if (rc < 0) {
-		if (rc == -ENOENT)
-			res_code = HTTP2_RES_CODE_NOT_FOUND;
-		else if (rc == -ERANGE)
-			res_code = HTTP2_RES_CODE_RANGE_NOT_SATISFIABLE;
-		else
-			res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
-	} else {
-		res_code = HTTP2_RES_CODE_OK;
-	}
+	return errno_to_http_res_code(rc);
+}
 
-	return res_code;
+static http_res_code_t find_nand_device_and_dispatch_mutating_cb(request_t *r,
+    void *udata, errno_t (*on_find_cb)(struct nand_device *device, void *udata))
+{
+	errno_t rc;
+	rc = GLOBAL_PLATFORM_LOCATE_NAND_DEVICE_AS_MUTABLE(
+	    &r->request_details.bus_id_locator, r->request_details.slot_idx,
+	    udata, on_find_cb);
+	return errno_to_http_res_code(rc);
 }
 
 static http_res_code_t query_device_cmd(
@@ -297,7 +322,7 @@ static http_res_code_t query_device_cmd(
 	http_res_code_t res_code;
 	struct query_device_cmd_context context;
 
-	if (r->body_len != 0)
+	if (r->body.len != 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
 	context.slot_idx = r->request_details.slot_idx;
@@ -313,13 +338,359 @@ exit:
 	return res_code;
 }
 
-static http_res_code_t not_implemented_cmd(
-    request_t *r, char8_t **buf, size_t *buf_size)
+/* This header is used as base object (kind of OOP) for all context objects */
+struct uuid_based_context_header {
+	const struct imnand_request *details;
+};
+
+struct uuid_based_with_input_no_output_cmd_context {
+	struct uuid_based_context_header hdr;
+	/* The input is inside the body request */
+	const struct request_body *body;
+	errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	    struct uuid_based_with_input_no_output_cmd_context *context);
+};
+
+static inline void init_uuid_based_with_input_no_output_cmd_context(
+    struct uuid_based_with_input_no_output_cmd_context *context,
+    const struct imnand_request *details, const struct request_body *body,
+    errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	struct uuid_based_with_input_no_output_cmd_context *context))
 {
-	UNUSED(r);
-	UNUSED(buf);
-	UNUSED(buf_size);
-	return HTTP2_RES_CODE_NOT_IMPLEMENTED;
+	context->hdr.details = details;
+	context->body = body;
+	context->on_find_after_uuid_matches = on_find_after_uuid_matches;
+}
+
+struct uuid_based_no_input_no_output_cmd_context {
+	/* When there is no input body, the parameters simply come from the URI
+	 */
+	struct uuid_based_context_header hdr;
+	errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	    struct uuid_based_no_input_no_output_cmd_context *context);
+};
+
+static inline void init_uuid_based_no_input_no_output_cmd_context(
+    struct uuid_based_no_input_no_output_cmd_context *context,
+    const struct imnand_request *details,
+    errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	struct uuid_based_no_input_no_output_cmd_context *context))
+{
+	context->hdr.details = details;
+	context->on_find_after_uuid_matches = on_find_after_uuid_matches;
+}
+
+struct uuid_based_no_input_with_output_cmd_context {
+	struct uuid_based_context_header hdr;
+
+	/* The command allocates this buffer and return it to the handler
+	 * upon success.
+	 */
+	char8_t **outbuf;
+	size_t *outbuf_size;
+
+	errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	    struct uuid_based_no_input_with_output_cmd_context *context);
+};
+
+static inline void init_uuid_based_no_input_with_output_cmd_context(
+    struct uuid_based_no_input_with_output_cmd_context *context,
+    const struct imnand_request *details, char8_t **outbuf, size_t *outbuf_size,
+    errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	struct uuid_based_no_input_with_output_cmd_context *context))
+{
+	context->hdr.details = details;
+	context->outbuf = outbuf;
+	context->outbuf_size = outbuf_size;
+	context->on_find_after_uuid_matches = on_find_after_uuid_matches;
+}
+
+static errno_t check_matching_uuid_in_header(
+    struct nand_device *device, void *udata)
+{
+	struct uuid_based_context_header *context_hdr = udata;
+	if (!uuid_v4_equals(&context_hdr->details->dev_uuid, &device->uuid))
+		return -ENXIO;
+	return 0;
+}
+
+static errno_t on_find_dispatch_no_input_no_output_cb(
+    struct nand_device *device, void *udata)
+{
+	errno_t rc;
+	struct uuid_based_no_input_no_output_cmd_context *context;
+	rc = check_matching_uuid_in_header(device, udata);
+	if (rc < 0)
+		return rc;
+	context = udata;
+	return context->on_find_after_uuid_matches(device, udata);
+}
+
+static errno_t on_find_dispatch_with_input_no_output_cb(
+    struct nand_device *device, void *udata)
+{
+	errno_t rc;
+	struct uuid_based_with_input_no_output_cmd_context *context;
+	rc = check_matching_uuid_in_header(device, udata);
+	if (rc < 0)
+		return rc;
+	context = udata;
+	return context->on_find_after_uuid_matches(device, udata);
+}
+
+static errno_t on_find_dispatch_no_input_with_output_cb(
+    struct nand_device *device, void *udata)
+{
+	errno_t rc;
+	struct uuid_based_no_input_with_output_cmd_context *context;
+	rc = check_matching_uuid_in_header(device, udata);
+	if (rc < 0)
+		return rc;
+	context = udata;
+	return context->on_find_after_uuid_matches(device, udata);
+}
+
+static errno_t load_mtd_on_find(struct nand_device *device,
+    struct uuid_based_with_input_no_output_cmd_context *context)
+{
+	// TODO: Implement this.
+	UNUSED(device);
+	UNUSED(context);
+	LOG_ERROR("%s: Unimplemented\n", __func__);
+	return -ENOSYS;
+}
+
+static http_res_code_t load_mtd_cmd(
+    request_t *r, char8_t **outbuf, size_t *outbuf_size)
+{
+	http_res_code_t res_code;
+	struct uuid_based_with_input_no_output_cmd_context context;
+
+	UNUSED(outbuf);
+	UNUSED(outbuf_size);
+
+	if (r->body.len == 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	init_uuid_based_with_input_no_output_cmd_context(
+	    &context, &r->request_details, &r->body, load_mtd_on_find);
+	res_code = find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_with_input_no_output_cb);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
+
+exit:
+	return res_code;
+}
+
+static errno_t unload_mtd_on_find(struct nand_device *device,
+    struct uuid_based_no_input_no_output_cmd_context *context)
+{
+	// TODO: Implement this.
+	UNUSED(device);
+	UNUSED(context);
+	LOG_ERROR("%s: Unimplemented\n", __func__);
+	return -ENOSYS;
+}
+
+static http_res_code_t unload_mtd_cmd(
+    request_t *r, char8_t **outbuf, size_t *outbuf_size)
+{
+	http_res_code_t res_code;
+	struct uuid_based_no_input_no_output_cmd_context context;
+
+	UNUSED(outbuf);
+	UNUSED(outbuf_size);
+
+	if (r->body.len != 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	init_uuid_based_no_input_no_output_cmd_context(
+	    &context, &r->request_details, unload_mtd_on_find);
+	res_code = find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_no_input_no_output_cb);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
+
+exit:
+	return res_code;
+}
+
+static errno_t reload_mtd_on_find(struct nand_device *device,
+    struct uuid_based_with_input_no_output_cmd_context *context)
+{
+	errno_t rc;
+	struct uuid_based_no_input_no_output_cmd_context unload_context;
+
+	/* We set the callback to unload_mtd_on_find, although it's never
+	 * get called in this flow.
+	 */
+	init_uuid_based_no_input_no_output_cmd_context(
+	    &unload_context, context->hdr.details, unload_mtd_on_find);
+	rc = unload_mtd_on_find(device, &unload_context);
+	if (rc < 0)
+		return rc;
+
+	/* IMPORTANT NOTE: It's possible we might fail in this load call,
+	 * which will leave the device unloaded.
+	 *
+	 * This is basically a non-issue, and reverting back is the
+	 * responsibility of the user client.
+	 */
+	return load_mtd_on_find(device, context);
+}
+
+static http_res_code_t reload_mtd_cmd(
+    request_t *r, char8_t **outbuf, size_t *outbuf_size)
+{
+	http_res_code_t res_code;
+	struct uuid_based_with_input_no_output_cmd_context context;
+
+	UNUSED(outbuf);
+	UNUSED(outbuf_size);
+
+	if (r->body.len == 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	init_uuid_based_with_input_no_output_cmd_context(
+	    &context, &r->request_details, &r->body, reload_mtd_on_find);
+	res_code = find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_with_input_no_output_cb);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
+
+exit:
+	return res_code;
+}
+
+static errno_t erase_all_mtd_blocks_on_find(struct nand_device *device,
+    struct uuid_based_no_input_no_output_cmd_context *context)
+{
+	// TODO: Implement this.
+	UNUSED(device);
+	UNUSED(context);
+	LOG_ERROR("%s: Unimplemented\n", __func__);
+	return -ENOSYS;
+}
+
+static http_res_code_t erase_device_all_blocks_cmd(
+    request_t *r, char8_t **outbuf, size_t *outbuf_size)
+{
+	http_res_code_t res_code;
+	struct uuid_based_no_input_no_output_cmd_context context;
+
+	UNUSED(outbuf);
+	UNUSED(outbuf_size);
+
+	if (r->body.len != 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	init_uuid_based_no_input_no_output_cmd_context(
+	    &context, &r->request_details, erase_all_mtd_blocks_on_find);
+	res_code = find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_no_input_no_output_cb);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
+
+exit:
+	return res_code;
+}
+
+static errno_t erase_mtd_block_on_find(struct nand_device *device,
+    struct uuid_based_no_input_no_output_cmd_context *context)
+{
+	// TODO: Implement this.
+	UNUSED(device);
+	UNUSED(context);
+	LOG_ERROR("%s: Unimplemented\n", __func__);
+	return -ENOSYS;
+}
+
+static http_res_code_t erase_device_block_cmd(
+    request_t *r, char8_t **outbuf, size_t *outbuf_size)
+{
+	http_res_code_t res_code;
+	struct uuid_based_no_input_no_output_cmd_context context;
+
+	UNUSED(outbuf);
+	UNUSED(outbuf_size);
+
+	if (r->body.len != 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	init_uuid_based_no_input_no_output_cmd_context(
+	    &context, &r->request_details, erase_mtd_block_on_find);
+	res_code = find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_no_input_no_output_cb);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
+
+exit:
+	return res_code;
+}
+
+static errno_t write_page_to_mtd_on_find(struct nand_device *device,
+    struct uuid_based_with_input_no_output_cmd_context *context)
+{
+	// TODO: Implement this.
+	UNUSED(device);
+	UNUSED(context);
+	LOG_ERROR("%s: Unimplemented\n", __func__);
+	return -ENOSYS;
+}
+
+static http_res_code_t write_device_page_cmd(
+    request_t *r, char8_t **outbuf, size_t *outbuf_size)
+{
+	http_res_code_t res_code;
+	struct uuid_based_with_input_no_output_cmd_context context;
+
+	UNUSED(outbuf);
+	UNUSED(outbuf_size);
+
+	if (r->body.len == 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	init_uuid_based_with_input_no_output_cmd_context(
+	    &context, &r->request_details, &r->body, write_page_to_mtd_on_find);
+	res_code = find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_with_input_no_output_cb);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
+
+exit:
+	return res_code;
+}
+
+static errno_t read_page_from_mtd_on_find(struct nand_device *device,
+    struct uuid_based_no_input_with_output_cmd_context *context)
+{
+	// TODO: Implement this.
+	UNUSED(device);
+	UNUSED(context);
+	LOG_ERROR("%s: Unimplemented\n", __func__);
+	return -ENOSYS;
+}
+
+static http_res_code_t read_device_page_cmd(
+    request_t *r, char8_t **outbuf, size_t *outbuf_size)
+{
+	http_res_code_t res_code;
+	struct uuid_based_no_input_with_output_cmd_context context;
+
+	if (r->body.len != 0)
+		return HTTP2_RES_CODE_BAD_REQUEST;
+
+	init_uuid_based_no_input_with_output_cmd_context(&context,
+	    &r->request_details, outbuf, outbuf_size,
+	    read_page_from_mtd_on_find);
+	res_code = find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_no_input_with_output_cb);
+	if (res_code != HTTP2_RES_CODE_OK)
+		goto exit;
+
+exit:
+	return res_code;
 }
 
 #define PARSER_KEY_MATCH(__key, __name) (strcmp(__key, __name) == 0)
@@ -374,29 +745,26 @@ static struct cmd_parser cmds[__IMNAND_PROTOCOL_LAST_INDEX] = {
     /* IMNAND_PROTOCOL_CMD_QUERY_DEVICE */
     {imnand_protocol_cmd_with_bus_locator_and_slot_id, query_device_cmd},
     /* IMNAND_PROTOCOL_CMD_LOAD_MTD_CONFIGURATION */
-    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
-	not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid, load_mtd_cmd},
     /* IMNAND_PROTOCOL_CMD_UNLOAD_MTD_CONFIGURATION */
-    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
-	not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid, unload_mtd_cmd},
     /* IMNAND_PROTOCOL_CMD_RELOAD_MTD_CONFIGURATION */
-    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
-	not_implemented_cmd},
+    {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid, reload_mtd_cmd},
     /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_ALL_BLOCKS */
     {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
-	not_implemented_cmd},
+	erase_device_all_blocks_cmd},
 
     /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_BLOCK */
     {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id,
-	not_implemented_cmd},
+	erase_device_block_cmd},
 
     /* IMNAND_PROTOCOL_CMD_WRITE_DEVICE_PAGE */
     {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id,
-	not_implemented_cmd},
+	write_device_page_cmd},
 
     /* IMNAND_PROTOCOL_CMD_READ_DEVICE_PAGE */
     {imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id,
-	not_implemented_cmd},
+	read_device_page_cmd},
 };
 
 static http_res_code_t parse_path(request_t *r)
@@ -466,56 +834,63 @@ static void decline_job_with_error_response(
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+		    r->method, r->raw_path, r->body.len);
+	} else if (res_code == HTTP2_RES_CODE_GONE) {
+		formatted_len = snprintf(buffer, sizeof(buffer),
+		    "410 Gone\n"
+		    "Method: %s\n"
+		    "Path: %s\n"
+		    "Body size: %zu\n",
+		    r->method, r->raw_path, r->body.len);
 	} else if (res_code == HTTP2_RES_CODE_RANGE_NOT_SATISFIABLE) {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "416 Range Not Satisfiable\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+		    r->method, r->raw_path, r->body.len);
 	} else if (res_code == HTTP2_RES_CODE_FORBIDDEN) {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "403 Forbidden\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+		    r->method, r->raw_path, r->body.len);
 	} else if (res_code == HTTP2_RES_CODE_INTERNAL_ERROR) {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "500 Internal Server Error\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+		    r->method, r->raw_path, r->body.len);
 	} else if (res_code == HTTP2_RES_CODE_NOT_IMPLEMENTED) {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "501 Not Implemented\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+		    r->method, r->raw_path, r->body.len);
 	} else if (res_code == HTTP2_RES_CODE_BAD_REQUEST) {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "400 Bad Request\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+		    r->method, r->raw_path, r->body.len);
 	} else if (res_code == HTTP2_RES_CODE_METHOD_NOT_ALLOWED) {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "405 Method Not Allowed\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    r->method, r->raw_path, r->body_len);
+		    r->method, r->raw_path, r->body.len);
 	} else {
 		formatted_len = snprintf(buffer, sizeof(buffer),
 		    "%u (Unspecified HTTP error?)\n"
 		    "Method: %s\n"
 		    "Path: %s\n"
 		    "Body size: %zu\n",
-		    res_code, r->method, r->raw_path, r->body_len);
+		    res_code, r->method, r->raw_path, r->body.len);
 	}
 
 	if (formatted_len < 0) {
