@@ -34,27 +34,22 @@ errno_t demo_backing_heap_open(struct emulated_nand_device_backing *backing,
 
 	backing->blocks =
 	    calloc(blocks_per_chip, sizeof(struct eraseblock_metadata));
-	if (backing->blocks == NULL) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    backing->blocks != NULL, ENOMEM, l_exit);
 
 	if (bad_block_list) {
 		for (idx = 0; idx < bad_block_list->array_size; idx++) {
 			block_idx = bad_block_list->vals_arr[idx];
-			if (block_idx >= blocks_per_chip) {
-				rc = -EINVAL;
-				goto destroy_eraseblocks;
-			}
+			CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+			    block_idx < blocks_per_chip, EINVAL,
+			    destroy_eraseblocks);
 		}
 	}
 
 	backing->backing_fd = -1;
 	backing->buffer = malloc(nand_data_and_oob_total_size);
-	if (backing->buffer == NULL) {
-		rc = -ENOMEM;
-		goto destroy_eraseblocks;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    backing->buffer != NULL, ENOMEM, destroy_eraseblocks);
 
 	memset(backing->buffer, 0xFF, nand_data_and_oob_total_size);
 
@@ -62,7 +57,7 @@ errno_t demo_backing_heap_open(struct emulated_nand_device_backing *backing,
 	return 0;
 destroy_eraseblocks:
 	free(backing->blocks);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -88,7 +83,7 @@ errno_t win32_map_file(
 
 	if (!backing->mapping) {
 		rc = -win32_to_errno(GetLastError());
-		goto exit;
+		goto l_exit;
 	}
 
 	backing->buffer =
@@ -102,7 +97,7 @@ errno_t win32_map_file(
 	return 0;
 close_mapping:
 	CloseHandle(backing->mapping);
-exit:
+l_exit:
 	return rc;
 }
 #endif
@@ -139,49 +134,37 @@ int demo_backing_file_open(const char *backing_file_path,
 
 	fd = open(backing_file_path, O_RDWR, 0600);
 	if (fd < 0) {
-		if (errno != ENOENT) {
-			rc = -errno;
-			goto exit;
-		}
+		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+		    errno == ENOENT, errno, l_exit);
 
 		fd = open(backing_file_path, O_RDWR | O_CREAT, 0600);
-		if (fd < 0) {
-			rc = -errno;
-			goto exit;
-		}
+		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(fd >= 0, errno, l_exit);
 
 		new_file = true;
 
-		if (ftruncate(fd, nand_data_and_oob_total_size) < 0) {
-			rc = -errno;
-			goto close_fd;
-		}
+		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+		    !(ftruncate(fd, nand_data_and_oob_total_size) < 0), errno,
+		    close_fd);
 	}
 
-	if (fstat(fd, &st) == -1) {
-		rc = -errno;
-		goto close_fd;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    fstat(fd, &st) != -1, errno, close_fd);
 
-	if ((size_t)st.st_size != nand_data_and_oob_total_size) {
-		rc = -EINVAL;
-		goto close_fd;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    (size_t)st.st_size == nand_data_and_oob_total_size, EINVAL,
+	    close_fd);
 
 	backing->blocks =
 	    calloc(geometry->blocks_cnt, sizeof(struct eraseblock_metadata));
-	if (backing->blocks == NULL) {
-		rc = -ENOMEM;
-		goto close_fd;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    backing->blocks != NULL, ENOMEM, close_fd);
 
 	if (bad_block_list) {
 		for (idx = 0; idx < bad_block_list->array_size; idx++) {
 			block_idx = bad_block_list->vals_arr[idx];
-			if (block_idx >= geometry->blocks_cnt) {
-				rc = -EINVAL;
-				goto free_eraseblocks;
-			}
+			CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+			    block_idx < geometry->blocks_cnt, EINVAL,
+			    free_eraseblocks);
 			backing->blocks[block_idx].bad = true;
 		}
 	}
@@ -189,15 +172,11 @@ int demo_backing_file_open(const char *backing_file_path,
 #ifndef _WIN32 /* POSIX mmap is available */
 	addr = mmap(NULL, nand_data_and_oob_total_size, PROT_READ | PROT_WRITE,
 	    MAP_SHARED, fd, 0);
-	if (addr == MAP_FAILED) {
-		rc = -errno;
-		goto free_eraseblocks;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    addr != MAP_FAILED, errno, free_eraseblocks);
 #else
 	rc = win32_map_file(backing, nand_data_and_oob_total_size);
-	if (rc < 0) {
-		goto free_eraseblocks;
-	}
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_eraseblocks);
 
 	addr = backing->buffer;
 #endif
@@ -225,7 +204,7 @@ free_eraseblocks:
 	free(backing->blocks);
 close_fd:
 	close(fd);
-exit:
+l_exit:
 	return rc;
 }
 

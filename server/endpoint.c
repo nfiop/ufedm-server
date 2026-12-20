@@ -195,13 +195,13 @@ static http_res_code_t query_devices_cmd(
 
 	if (GLOBAL_PLATFORM_ENCODE_DEVICES_MAP(&tmpbuf) < 0) {
 		res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
-		goto exit;
+		goto l_exit;
 	}
 
 	*buf_size = tmpbuf.length;
 	*buf = tmpbuf.buf;
 	res_code = HTTP2_RES_CODE_OK;
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -239,17 +239,13 @@ static errno_t query_device_on_find(
 
 	encode_device_object_locked(&ctx, device, context->slot_idx);
 	err = QCBOREncode_FinishGetSize(&ctx, &required_size);
-	if (err != QCBOR_SUCCESS) {
-		rc = -EFAULT; // FIXME: Is this correct?
-		goto exit;
-	}
+	// FIXME: Is this errno correct?
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    err == QCBOR_SUCCESS, EFAULT, l_exit);
 
 	/* Second pass - actually encode to a known buffer */
 	outbuf->buf = malloc(required_size);
-	if (!outbuf->buf) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(outbuf->buf != NULL, ENOMEM, l_exit);
 
 	output.ptr = outbuf->buf;
 	output.len = required_size;
@@ -261,13 +257,13 @@ static errno_t query_device_on_find(
 	if (err != QCBOR_SUCCESS) {
 		free(outbuf->buf);
 		rc = -EFAULT; // FIXME: Is this correct?
-		goto exit;
+		goto l_exit;
 	}
 
 	outbuf->length = required_size;
 	rc = 0;
 
-exit:
+l_exit:
 	return rc;
 }
 
@@ -329,12 +325,12 @@ static http_res_code_t query_device_cmd(
 	res_code =
 	    find_nand_device_and_dispatch_cb(r, &context, query_device_on_find);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
 	*buf_size = context.outbuf.length;
 	*buf = context.outbuf.buf;
 	res_code = HTTP2_RES_CODE_OK;
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -420,8 +416,7 @@ static errno_t on_find_dispatch_no_input_no_output_cb(
 	errno_t rc;
 	struct uuid_based_no_input_no_output_cmd_context *context;
 	rc = check_matching_uuid_in_header(device, udata);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 	context = udata;
 	return context->on_find_after_uuid_matches(device, udata);
 }
@@ -432,8 +427,7 @@ static errno_t on_find_dispatch_with_input_no_output_cb(
 	errno_t rc;
 	struct uuid_based_with_input_no_output_cmd_context *context;
 	rc = check_matching_uuid_in_header(device, udata);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 	context = udata;
 	return context->on_find_after_uuid_matches(device, udata);
 }
@@ -444,8 +438,7 @@ static errno_t on_find_dispatch_no_input_with_output_cb(
 	errno_t rc;
 	struct uuid_based_no_input_with_output_cmd_context *context;
 	rc = check_matching_uuid_in_header(device, udata);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 	context = udata;
 	return context->on_find_after_uuid_matches(device, udata);
 }
@@ -477,9 +470,9 @@ static http_res_code_t load_mtd_cmd(
 	res_code = find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_with_input_no_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -510,9 +503,9 @@ static http_res_code_t unload_mtd_cmd(
 	res_code = find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_no_input_no_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -528,8 +521,7 @@ static errno_t reload_mtd_on_find(struct nand_device *device,
 	init_uuid_based_no_input_no_output_cmd_context(
 	    &unload_context, context->hdr.details, unload_mtd_on_find);
 	rc = unload_mtd_on_find(device, &unload_context);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 	/* IMPORTANT NOTE: It's possible we might fail in this load call,
 	 * which will leave the device unloaded.
@@ -557,9 +549,9 @@ static http_res_code_t reload_mtd_cmd(
 	res_code = find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_with_input_no_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -590,9 +582,9 @@ static http_res_code_t erase_device_all_blocks_cmd(
 	res_code = find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_no_input_no_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -623,9 +615,9 @@ static http_res_code_t erase_device_block_cmd(
 	res_code = find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_no_input_no_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -656,9 +648,9 @@ static http_res_code_t write_device_page_cmd(
 	res_code = find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_with_input_no_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
-exit:
+l_exit:
 	return res_code;
 }
 
@@ -687,9 +679,9 @@ static http_res_code_t read_device_page_cmd(
 	res_code = find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_no_input_with_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
-		goto exit;
+		goto l_exit;
 
-exit:
+l_exit:
 	return res_code;
 }
 

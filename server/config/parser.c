@@ -91,8 +91,7 @@ static errno_t validate_non_conflicting_values_in_usb_section(
 
 	rc = find_any_usb_filter_detail_existence(
 	    parsing_context, &has_any_filter_detail);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 	if (has_any_filter_detail && parsing_context->values->usb_filter.mode ==
 					 NAND_USB_DEV_FILTER_MODE_AUTO) {
@@ -162,13 +161,11 @@ static errno_t validate_non_conflicting_values_in_demo_section(
 	rc = ini_locators_map_has_section_key(
 	    parsing_context->already_set_values_map, INI_DEMO_SECTION_NAME,
 	    INI_DEMO_SECTION__ID_BYTES, &has_id_bytes_detail);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 	rc = find_any_demo_geometry_detail_existence(
 	    parsing_context, &has_any_specific_geometry_detail);
-	if (rc < 0)
-		return 0;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 	if (!has_id_bytes_detail && !has_any_specific_geometry_detail) {
 		context->demo_geometry_mode = DEMO_NAND_GEOMETRY_MODE_DEFAULT;
@@ -185,8 +182,7 @@ static errno_t validate_non_conflicting_values_in_demo_section(
 
 		rc = find_any_demo_geometry_detail_missing(
 		    parsing_context, &any_specific_geometry_detail_missing);
-		if (rc < 0)
-			return rc;
+		CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 		if (any_specific_geometry_detail_missing) {
 			LOG_ERROR("%s: Demo NAND device set with geometry "
@@ -291,18 +287,17 @@ errno_t parse_config_file(const char *path, struct server_context *context)
 	rc = parse_ini_context(&parsing_context);
 	if (rc < 0) {
 		print_error_based_on_context(&parsing_context);
-		goto exit;
+		goto l_exit;
 	}
 
 	rc = validate_non_conflicting_values_in_context(
 	    context, &parsing_context);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	context->has_tcp6_transport = parsing_context.has_tcp6_section;
 	context->has_tcp4_transport = parsing_context.has_tcp4_section;
 	context->has_unix_transport = parsing_context.has_ipc_section;
 
-exit:
+l_exit:
 	return rc;
 }

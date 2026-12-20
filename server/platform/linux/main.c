@@ -107,8 +107,7 @@ errno_t linux_platform_main(const struct server_context *context)
 	rc = check_ufedm_inserted_in_dynamic_mode();
 	if (rc < 0) {
 		rc = check_ufedm_inserted_in_static_mode();
-		if (rc < 0)
-			return rc;
+		CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 		static_mode = true;
 	}

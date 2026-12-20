@@ -131,7 +131,7 @@ int main(int argc, char **argv)
 			    strerror(-rc));
 		}
 
-		goto exit;
+		goto l_exit;
 	}
 
 	/* Initialize a POSIX-based hotplug queue for delivering hot-plug events
@@ -140,14 +140,10 @@ int main(int argc, char **argv)
 	hotplug_queue_init(&g_hotplug_queue);
 
 	rc = create_config_locators_map(&s_context.locators_map);
-	if (rc < 0) {
-		goto free_hotplug_queue;
-	}
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_hotplug_queue);
 
 	rc = parse_config_file(g_opts.config, &s_context);
-	if (rc < 0) {
-		goto free_locators_map;
-	}
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_locators_map);
 
 	/* Initialize platform I/O ops vtable and platform-specific structures
 	 */
@@ -169,7 +165,7 @@ free_locators_map:
 	hashmap_free(s_context.locators_map);
 free_hotplug_queue:
 	hotplug_queue_destroy(&g_hotplug_queue);
-exit:
+l_exit:
 	platform_specific_exit();
 	if (rc < 0)
 		return EXIT_FAILURE;

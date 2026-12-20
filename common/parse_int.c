@@ -129,8 +129,8 @@ errno_t parse_decimal_u64(const char *s, uint64_t *out)
 	errno_t rc;
 	uint64_t tmp;
 	rc = parse_uint64_base10(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT64_MAX)
 		return -EINVAL;
 	*out = tmp;
@@ -142,8 +142,8 @@ errno_t parse_hex_u64(const char *s, uint64_t *out)
 	errno_t rc;
 	uint64_t tmp;
 	rc = parse_hex_uint64(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT64_MAX)
 		return -EINVAL;
 	*out = tmp;
@@ -168,8 +168,8 @@ errno_t parse_decimal_u16(const char *s, uint16_t *out)
 	errno_t rc;
 	unsigned int tmp;
 	rc = parse_uint_base10(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT16_MAX)
 		return -EINVAL;
 	*out = tmp;
@@ -181,8 +181,8 @@ errno_t parse_hex_u16(const char *s, uint16_t *out)
 	errno_t rc;
 	unsigned int tmp;
 	rc = parse_hex_uint(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT16_MAX)
 		return -EINVAL;
 	*out = tmp;
@@ -207,8 +207,8 @@ errno_t parse_decimal_u32(const char *s, uint32_t *out)
 	errno_t rc;
 	unsigned int tmp;
 	rc = parse_uint_base10(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT32_MAX)
 		return -EINVAL;
 	*out = tmp;
@@ -220,8 +220,8 @@ errno_t parse_hex_u32(const char *s, uint32_t *out)
 	errno_t rc;
 	unsigned int tmp;
 	rc = parse_hex_uint(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT32_MAX)
 		return -EINVAL;
 	*out = tmp;
@@ -246,8 +246,8 @@ errno_t parse_decimal_u8(const char *s, uint8_t *out)
 	errno_t rc;
 	unsigned int tmp;
 	rc = parse_uint_base10(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT8_MAX)
 		return -EINVAL;
 	*out = tmp;
@@ -259,8 +259,8 @@ errno_t parse_hex_u8(const char *s, uint8_t *out)
 	errno_t rc;
 	unsigned int tmp;
 	rc = parse_hex_uint(s, &tmp);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	if (tmp > UINT8_MAX)
 		return -EINVAL;
 	*out = tmp;

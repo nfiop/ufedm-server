@@ -251,8 +251,7 @@ errno_t ini_locators_map_has_section_key(
 
 	rc = create_combined_name_from_section_and_key(
 	    combined_name_buf, sizeof(combined_name_buf), section, key);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 	/* Just set combined_name so we can compare, no need to set
 	 * other fields.
@@ -279,27 +278,21 @@ static errno_t find_already_set_value_or_mark_new(
 
 	rc = create_combined_name_from_section_and_key(
 	    combined_name_buf, sizeof(combined_name_buf), section, key);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	/* Just set combined_name so we can compare, no need to set
 	 * other fields.
 	 */
 	val.combined_name = combined_name_buf;
 	found = (ini_key_locator_t *)hashmap_get(map, &val);
-	if (found) {
-		rc = -EEXIST;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(found == NULL, EEXIST, l_exit);
 
 	/* This is going to live out side the scope of this function
 	 * stack frame, on the heap.
 	 */
 	val.combined_name = strdup(combined_name_buf);
-	if (!val.combined_name) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    val.combined_name != NULL, ENOMEM, l_exit);
 
 	val.lineno = lineno;
 
@@ -317,7 +310,7 @@ static errno_t find_already_set_value_or_mark_new(
 		return 0;
 
 	free(val.combined_name);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -351,16 +344,14 @@ static int ini_key_value_handler(void *udata, const char *section,
 	};
 
 	rc = find_already_set_value_or_mark_new(map, section, key, lineno);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	rc = dispatch_section_handler(sections,
 	    sizeof(sections) / sizeof(struct ini_section), values, section, key,
 	    value);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
-exit:
+l_exit:
 	if (rc < 0) {
 		context->failed_lineno = lineno;
 		context->rc = rc;

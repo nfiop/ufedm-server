@@ -104,14 +104,10 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	rc = nand_device_descriptor_init(&desc, name, vendor_name, geometry,
 	    NAND_DEVICE_INTF_BUS_TYPE_EMULATED,
 	    NAND_DEVICE_PARALLEL_SPEC_TYPE_EMULATED);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	priv = zalloc_obj(priv);
-	if (!priv) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(priv != NULL, ENOMEM, l_exit);
 
 	total_eraseblock_size =
 	    (geometry->page_data_size + geometry->page_oob_size) *
@@ -127,8 +123,7 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 		    nand_data_oob_total_size, bad_block_list);
 	}
 
-	if (rc < 0)
-		goto free_priv;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_priv);
 
 	/* If this fails, the destroy sequence in the attach "process" will
 	 * destroy & free the private data as well.
@@ -139,7 +134,7 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	return rc;
 free_priv:
 	free(priv);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -190,13 +185,11 @@ errno_t demo_main(const struct server_context *context)
 	const fixed_length_uint32_list_t *bad_block_list;
 
 	rc = GLOBAL_PLATFORM_BASE_INIT("demo", &demo_ops);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	rc = GLOBAL_PLATFORM_ATTACH_NAND_BUS(
 	    demo_bus_locator, HOST_INTF_TYPE_PLATFORM, 1);
-	if (rc < 0)
-		goto destroy_platform;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_platform);
 
 	demo_config = &context->values.demo;
 	backing_file_path = demo_config->backing_file_path;
@@ -225,8 +218,7 @@ errno_t demo_main(const struct server_context *context)
 		}
 	}
 
-	if (rc < 0)
-		goto destroy_nand_bus;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_nand_bus);
 
 	return 0;
 
@@ -234,7 +226,7 @@ destroy_nand_bus:
 	GLOBAL_PLATFORM_DETACH_NAND_BUS(&demo_bus_locator);
 destroy_platform:
 	GLOBAL_PLATFORM_BASE_DESTROY();
-exit:
+l_exit:
 	return rc;
 }
 

@@ -138,26 +138,20 @@ static errno_t nand_bus_base_init(struct nand_bus *bus,
 	char uniq_name[MAX_NAME_LEN];
 	rc = generate_unique_bus_name(
 	    uniq_name, sizeof(uniq_name), locator.bus_type, locator.bus_num);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	bus->uniq_name = strdup(uniq_name);
-	if (!bus->uniq_name) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    bus->uniq_name != NULL, ENOMEM, l_exit);
 
 	bus->slots_num = slots_count;
 	bus->slots = calloc(slots_count, sizeof(struct nand_device_bus_slot *));
-	if (bus->slots == NULL) {
-		rc = -ENOMEM;
-		goto free_name;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    bus->slots != NULL, ENOMEM, free_name);
 
 	for (idx = 0; idx < slots_count; idx++) {
 		rc = nand_bus_slot_init(bus, idx, &bus->slots[idx]);
-		if (rc < 0)
-			goto free_bus_slots;
+		CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_bus_slots);
 	}
 
 	bus->intf_type = intf_type;
@@ -169,7 +163,7 @@ free_bus_slots:
 	nand_bus_slots_destroy(bus, idx);
 free_name:
 	free(bus->uniq_name);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -197,8 +191,7 @@ errno_t platform_attach_nand_bus(struct platform *platform,
 	void *hashmap_ret;
 	struct nand_bus bus;
 	rc = nand_bus_base_init(&bus, locator, intf_type, slots_count);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
 
@@ -216,13 +209,12 @@ errno_t platform_attach_nand_bus(struct platform *platform,
 	/* We were not able to enlist this object on the hashmap, hence we must
 	 * clear it ourselves.
 	 */
-	if (rc < 0)
-		goto destroy_bus;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_bus);
 
 	return 0;
 destroy_bus:
 	nand_bus_destroy(&bus);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -272,24 +264,20 @@ errno_t platform_base_init(
 
 	rc = pthread_rwlock_init(&platform->bus_adapters_lock, NULL);
 	if (rc != 0)
-		goto exit;
+		goto l_exit;
 
 	rc = pthread_mutex_init(&platform->bus_id_counter_mutex, NULL);
 	if (rc != 0)
 		goto destroy_bus_adapters_lock;
 
 	platform->name = strdup(name);
-	if (!platform->name) {
-		rc = -ENOMEM;
-		goto destroy_bus_id_counter_lock;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    platform->name != NULL, ENOMEM, destroy_bus_id_counter_lock);
 
 	platform->bus_adapters = hashmap_new(sizeof(struct nand_bus), 1, 0, 0,
 	    nand_bus_hash, nand_bus_compare, nand_bus_destroy, NULL);
-	if (!platform->bus_adapters) {
-		rc = -ENOMEM;
-		goto free_name;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    platform->bus_adapters != NULL, ENOMEM, free_name);
 
 	platform_os_env_details_init(platform);
 	platform->io_ops = ops;
@@ -301,7 +289,7 @@ destroy_bus_id_counter_lock:
 	pthread_mutex_destroy(&platform->bus_id_counter_mutex);
 destroy_bus_adapters_lock:
 	pthread_rwlock_destroy(&platform->bus_adapters_lock);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -349,8 +337,7 @@ errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
 	errno_t rc;
 
 	rc = verify_nand_device_geometry(geometry);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 	descriptor->chip_name = chip_name;
 	descriptor->vendor_name = vendor_name;
@@ -374,16 +361,12 @@ errno_t nand_device_base_init(
 	errno_t rc;
 
 	device->chip_name = strdup(descriptor->chip_name);
-	if (!device->chip_name) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    device->chip_name != NULL, ENOMEM, l_exit);
 
 	device->vendor_name = strdup(descriptor->vendor_name);
-	if (!device->vendor_name) {
-		rc = -ENOMEM;
-		goto free_chip_name;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    device->vendor_name != NULL, ENOMEM, free_chip_name);
 
 	/* All validations have been done in the descriptor init,
 	 * we can just proceed here.
@@ -420,7 +403,7 @@ errno_t nand_device_base_init(
 
 free_chip_name:
 	free(device->chip_name);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -470,13 +453,9 @@ errno_t nand_bus_detach_device(
 	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
 
 	rc = find_nand_bus_locked(platform, locator, &bus);
-	if (rc < 0)
-		goto exit;
-
-	if (slot_id >= bus->slots_num) {
-		rc = -EINVAL;
-		goto exit;
-	}
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    slot_id < bus->slots_num, EINVAL, l_exit);
 
 	slot = bus->slots[slot_id];
 
@@ -487,7 +466,7 @@ errno_t nand_bus_detach_device(
 
 	rc = 0;
 
-exit:
+l_exit:
 	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 	return rc;
 }
@@ -510,13 +489,9 @@ static errno_t __nand_bus_locate_device(struct platform *platform,
 	pthread_rwlock_rdlock(&platform->bus_adapters_lock);
 
 	rc = find_nand_bus_locked(platform, locator, &bus);
-	if (rc < 0)
-		goto exit;
-
-	if (slot_id >= bus->slots_num) {
-		rc = -ERANGE;
-		goto exit;
-	}
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    slot_id < bus->slots_num, ERANGE, l_exit);
 
 	slot = bus->slots[slot_id];
 
@@ -525,23 +500,24 @@ static errno_t __nand_bus_locate_device(struct platform *platform,
 	 */
 	if (cb_func->use_mutable) {
 		pthread_rwlock_wrlock(&slot->device_lock);
-		if (slot->device)
-			rc = cb_func->on_find_mutable(slot->device, udata);
-		else
-			rc = -ENOENT;
+		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+		    slot->device != NULL, ENOENT, unlock);
+
+		rc = cb_func->on_find_mutable(slot->device, udata);
 	} else {
 		pthread_rwlock_rdlock(&slot->device_lock);
-		if (slot->device)
-			rc = cb_func->on_find_non_mutable(slot->device, udata);
-		else
-			rc = -ENOENT;
+		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+		    slot->device != NULL, ENOENT, unlock);
+
+		rc = cb_func->on_find_non_mutable(slot->device, udata);
 	}
 
 	/* Finally, unlock the lock - this is a shared pattern for both modes.
 	 */
+unlock:
 	pthread_rwlock_unlock(&slot->device_lock);
 
-exit:
+l_exit:
 	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 	return rc;
 }
@@ -595,15 +571,10 @@ static errno_t create_new_nand_device(struct nand_device **devp,
 	struct nand_device *new_dev;
 
 	new_dev = zalloc_obj(new_dev);
-	if (!new_dev) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(new_dev != NULL, ENOMEM, l_exit);
 
 	rc = nand_device_base_init(new_dev, new_device_descriptor);
-	if (rc < 0) {
-		goto free_dev;
-	}
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_dev);
 
 	uuid_generate_new_v4(&new_dev->uuid);
 
@@ -614,7 +585,7 @@ static errno_t create_new_nand_device(struct nand_device **devp,
 	return 0;
 free_dev:
 	free(new_dev);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -628,19 +599,15 @@ static errno_t find_bus_and_attach_device_to_slot(struct platform *platform,
 	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
 
 	rc = find_nand_bus_locked(platform, locator, &bus);
-	if (rc < 0)
-		goto exit;
-
-	if (slot_id >= bus->slots_num) {
-		rc = -EINVAL;
-		goto exit;
-	}
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    slot_id < bus->slots_num, EINVAL, l_exit);
 
 	slot = bus->slots[slot_id];
 
 	rc = attach_device_to_bus_slot(slot, dev);
 
-exit:
+l_exit:
 	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 	return rc;
 }
@@ -655,19 +622,17 @@ errno_t nand_bus_attach_device(struct platform *platform,
 
 	rc = create_new_nand_device(
 	    &new_dev, new_device_descriptor, priv, destroy_priv);
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	rc = find_bus_and_attach_device_to_slot(
 	    platform, locator, slot_id, new_dev);
-	if (rc < 0)
-		goto destroy_device;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_device);
 
 	return 0;
 
 destroy_device:
 	destroy_nand_device(new_dev);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -786,17 +751,13 @@ errno_t platform_encode_qcbor_devices_map(
 
 	encode_adapters_map_locked(&ctx, platform->bus_adapters);
 	err = QCBOREncode_FinishGetSize(&ctx, &required_size);
-	if (err != QCBOR_SUCCESS) {
-		rc = -EFAULT; // FIXME: Is this correct?
-		goto exit;
-	}
+	// FIXME: Is this errno correct?
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    err == QCBOR_SUCCESS, EFAULT, l_exit);
 
 	/* Second pass - actually encode to a known buffer */
 	outbuf->buf = malloc(required_size);
-	if (!outbuf->buf) {
-		rc = -ENOMEM;
-		goto exit;
-	}
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(outbuf->buf != NULL, ENOMEM, l_exit);
 
 	output.ptr = outbuf->buf;
 	output.len = required_size;
@@ -808,13 +769,13 @@ errno_t platform_encode_qcbor_devices_map(
 	if (err != QCBOR_SUCCESS) {
 		free(outbuf->buf);
 		rc = -EFAULT; // FIXME: Is this correct?
-		goto exit;
+		goto l_exit;
 	}
 
 	outbuf->length = required_size;
 	rc = 0;
 
-exit:
+l_exit:
 	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 	return rc;
 }

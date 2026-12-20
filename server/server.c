@@ -1221,7 +1221,7 @@ static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
 			LOG_ERROR(
 			    "uv_ip4_addr failed: %s\n", uv_strerror(uv_ret));
 			rc = -uv_errno_to_posix_errno(uv_ret);
-			goto exit;
+			goto l_exit;
 		}
 	} else {
 		uv_ret = uv_ip6_addr(context->values.tcp6.addr,
@@ -1230,7 +1230,7 @@ static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
 			LOG_ERROR(
 			    "uv_ip6_addr failed: %s\n", uv_strerror(uv_ret));
 			rc = -uv_errno_to_posix_errno(uv_ret);
-			goto exit;
+			goto l_exit;
 		}
 	}
 
@@ -1241,7 +1241,7 @@ static errno_t create_tcp_server(uv_loop_t *loop, tcp_ip_type_t ip_type,
 	if (uv_ret != 0) {
 		LOG_ERROR("uv_tcp_init failed: %s\n", uv_strerror(uv_ret));
 		rc = -uv_errno_to_posix_errno(uv_ret);
-		goto exit;
+		goto l_exit;
 	}
 
 	if (ip_type == TCP_IP_TYPE_V4)
@@ -1275,7 +1275,7 @@ close_tcp:
 		uv_close((uv_handle_t *)&s_tcp4_server, NULL);
 	else
 		uv_close((uv_handle_t *)&s_tcp6_server, NULL);
-exit:
+l_exit:
 	return rc;
 }
 
@@ -1324,8 +1324,7 @@ static errno_t create_unix_server(
 
 #ifndef _WIN32
 	rc = remove_stale_unix_socket(path);
-	if (rc < 0)
-		return rc;
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 #endif
 
 	uv_ret = uv_pipe_init(loop, &s_unix_server, 0);
@@ -1416,7 +1415,7 @@ errno_t server_main(const struct server_context *context)
 		context->has_unix_transport)) {
 		LOG_ERROR("No server will be initialized\n");
 		rc = -EINVAL;
-		goto exit;
+		goto l_exit;
 	}
 
 #ifndef _WIN32
@@ -1428,8 +1427,7 @@ errno_t server_main(const struct server_context *context)
 #endif
 
 	rc = create_nghttp2_callbacks();
-	if (rc < 0)
-		goto exit;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
 
 	uv_ret = uv_loop_init(&loop);
 	if (uv_ret != 0) {
@@ -1447,8 +1445,7 @@ errno_t server_main(const struct server_context *context)
 	 * point, they still have their default action.
 	 */
 	rc = start_signal_handlers(&loop);
-	if (rc < 0)
-		goto teardown;
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, teardown);
 
 	uv_ret = uv_timer_init(&loop, &s_accept_retry_timer);
 	if (uv_ret != 0) {
@@ -1499,6 +1496,6 @@ teardown:
 free_callbacks:
 	nghttp2_session_callbacks_del(s_callbacks);
 	s_callbacks = NULL;
-exit:
+l_exit:
 	return rc;
 }

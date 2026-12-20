@@ -40,7 +40,7 @@ size_t count_delimiters(const char *value, char delimiter)
 		list->vals_arr = calloc(parts, sizeof(tmp));                   \
 		if (!list->vals_arr) {                                         \
 			rc = -ENOMEM;                                          \
-			goto exit;                                             \
+			goto l_exit;                                           \
 		}                                                              \
                                                                                \
 		duped_value_str = strdup(value);                               \
@@ -69,7 +69,7 @@ size_t count_delimiters(const char *value, char delimiter)
 		free(duped_value_str);                                         \
 	free_array:                                                            \
 		free(list->vals_arr);                                          \
-	exit:                                                                  \
+	l_exit:                                                                \
 		return rc;                                                     \
 	}
 
