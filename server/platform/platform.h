@@ -30,18 +30,6 @@
 /* Imported from QCBOR */
 #include "qcbor/qcbor.h"
 
-struct nand_device_descriptor {
-	char *chip_name;
-	char *vendor_name;
-	size_t pages_count;
-	size_t eraseblocks_count;
-	size_t page_data_size;
-	size_t page_oob_size;
-	size_t pages_per_block;
-	nand_device_intf_bus_type_t bus_type;
-	nand_device_parallel_spec_type_t parallel_spec_type;
-};
-
 typedef enum {
 	IO_CMD_RC_SUCCESS,
 
@@ -108,79 +96,58 @@ struct platform {
 extern struct platform g_platform;
 #define GLOBAL_PLATFORM_FIELD(__name) (g_platform.__name)
 
-void platform_base_destroy(struct platform *platform);
-
 errno_t platform_base_init(
     struct platform *platform, char *name, const struct platform_io_ops *ops);
-
 #define GLOBAL_PLATFORM_BASE_INIT(__name, __ops)                               \
 	platform_base_init(&g_platform, __name, __ops)
 
+void platform_base_destroy(struct platform *platform);
 #define GLOBAL_PLATFORM_BASE_DESTROY() platform_base_destroy(&g_platform)
-
-errno_t verify_nand_device_geometry(
-    const struct nand_device_geometry *geometry);
-
-errno_t nand_bus_attach_device(struct platform *platform,
-    const nand_bus_locator_t *locator, idx_t slot_id,
-    const struct nand_device_descriptor *new_device, void *priv,
-    void (*destroy_priv)(void *priv));
-
-errno_t nand_bus_detach_device(struct platform *platform,
-    const nand_bus_locator_t *locator, idx_t slot_id);
-
-errno_t nand_bus_locate_device(struct platform *platform,
-    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
-    errno_t (*on_find)(const struct nand_device *device, void *udata));
-
-errno_t nand_bus_locate_mutable_device(struct platform *platform,
-    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
-    errno_t (*on_find)(struct nand_device *device, void *udata));
-
-void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
-    const struct nand_device *device, idx_t slot_idx, bool extensive);
 
 errno_t platform_attach_nand_bus(struct platform *platform,
     nand_bus_locator_t locator, host_intf_type_t intf_type, size_t slots_count);
-
-void platform_detach_nand_bus(
-    struct platform *platform, const nand_bus_locator_t *locator);
-
-errno_t platform_encode_qcbor_devices_map(
-    struct platform *platform, struct byte_buffer *buf);
-
-errno_t nand_device_descriptor_init(struct nand_device_descriptor *descriptor,
-    char *chip_name, char *vendor_name,
-    const struct nand_device_geometry *geometry,
-    nand_device_intf_bus_type_t bus_type,
-    nand_device_parallel_spec_type_t parallel_spec_type);
-
 #define GLOBAL_PLATFORM_ATTACH_NAND_BUS(                                       \
     __bus_locator, __intf_type, __slots_count)                                 \
 	platform_attach_nand_bus(                                              \
 	    &g_platform, __bus_locator, __intf_type, __slots_count)
 
+void platform_detach_nand_bus(
+    struct platform *platform, const nand_bus_locator_t *locator);
 #define GLOBAL_PLATFORM_DETACH_NAND_BUS(__bus_locator)                         \
 	platform_detach_nand_bus(&g_platform, __bus_locator)
 
-#define GLOBAL_PLATFORM_DETACH_NAND_DEVICE(__bus_locator, __slot_id)           \
-	nand_bus_detach_device(&g_platform, __bus_locator, __slot_id)
-
-#define GLOBAL_PLATFORM_LOCATE_NAND_DEVICE(                                    \
-    __bus_locator, __slot_id, __udata, __on_find_cb)                           \
-	nand_bus_locate_device(                                                \
-	    &g_platform, __bus_locator, __slot_id, __udata, __on_find_cb)
-
-#define GLOBAL_PLATFORM_LOCATE_NAND_DEVICE_AS_MUTABLE(                         \
-    __bus_locator, __slot_id, __udata, __on_find_cb)                           \
-	nand_bus_locate_mutable_device(                                        \
-	    &g_platform, __bus_locator, __slot_id, __udata, __on_find_cb)
-
+errno_t platform_nand_bus_attach_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id,
+    const struct nand_device_descriptor *new_device, void *priv,
+    void (*destroy_priv)(void *priv));
 #define GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(                                    \
     __bus_locator, __slot_id, __new_device, __priv, __priv_destroy)            \
-	nand_bus_attach_device(&g_platform, __bus_locator, __slot_id,          \
+	platform_nand_bus_attach_device(&g_platform, __bus_locator, __slot_id, \
 	    __new_device, __priv, __priv_destroy)
 
+errno_t platform_nand_bus_detach_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id);
+#define GLOBAL_PLATFORM_DETACH_NAND_DEVICE(__bus_locator, __slot_id)           \
+	platform_nand_bus_detach_device(&g_platform, __bus_locator, __slot_id)
+
+errno_t platform_nand_bus_locate_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
+    errno_t (*on_find)(const struct nand_device *device, void *udata));
+#define GLOBAL_PLATFORM_LOCATE_NAND_DEVICE(                                    \
+    __bus_locator, __slot_id, __udata, __on_find_cb)                           \
+	platform_nand_bus_locate_device(                                       \
+	    &g_platform, __bus_locator, __slot_id, __udata, __on_find_cb)
+
+errno_t platform_nand_bus_locate_mutable_device(struct platform *platform,
+    const nand_bus_locator_t *locator, idx_t slot_id, void *udata,
+    errno_t (*on_find)(struct nand_device *device, void *udata));
+#define GLOBAL_PLATFORM_LOCATE_NAND_DEVICE_AS_MUTABLE(                         \
+    __bus_locator, __slot_id, __udata, __on_find_cb)                           \
+	platform_nand_bus_locate_mutable_device(                               \
+	    &g_platform, __bus_locator, __slot_id, __udata, __on_find_cb)
+
+errno_t platform_encode_qcbor_devices_map(
+    struct platform *platform, struct byte_buffer *buf);
 #define GLOBAL_PLATFORM_ENCODE_DEVICES_MAP(__buf)                              \
 	platform_encode_qcbor_devices_map(&g_platform, __buf)
 

@@ -12,6 +12,9 @@
 
 #include <pthread.h>
 
+/* Imported from QCBOR */
+#include "qcbor/qcbor.h"
+
 typedef enum nand_device_intf_bus_type {
 	NAND_DEVICE_INTF_BUS_TYPE_SPI,
 	NAND_DEVICE_INTF_BUS_TYPE_PARALLEL,
@@ -46,6 +49,18 @@ typedef enum nand_device_parallel_spec_type {
 	NAND_DEVICE_PARALLEL_SPEC_TYPE_ONFI_5_1,
 	NAND_DEVICE_PARALLEL_SPEC_TYPE_ONFI_5_2,
 } nand_device_parallel_spec_type_t;
+
+struct nand_device_descriptor {
+	char *chip_name;
+	char *vendor_name;
+	size_t pages_count;
+	size_t eraseblocks_count;
+	size_t page_data_size;
+	size_t page_oob_size;
+	size_t pages_per_block;
+	nand_device_intf_bus_type_t bus_type;
+	nand_device_parallel_spec_type_t parallel_spec_type;
+};
 
 struct nand_bus_slot;
 struct nand_device {
@@ -90,5 +105,20 @@ struct nand_device {
 	 */
 	void *cookie;
 };
+
+errno_t nand_device_descriptor_init(struct nand_device_descriptor *desc,
+    char *chip_name, char *vendor_name,
+    const struct nand_device_geometry *geometry,
+    nand_device_intf_bus_type_t bus_type,
+    nand_device_parallel_spec_type_t parallel_spec_type);
+
+errno_t nand_device_base_init(
+    struct nand_device *device, const struct nand_device_descriptor *desc);
+
+errno_t verify_nand_device_geometry(
+    const struct nand_device_geometry *geometry);
+
+void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
+    const struct nand_device *device, idx_t slot_idx, bool extensive);
 
 #endif

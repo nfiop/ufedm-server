@@ -22,6 +22,7 @@ set(SERVER_SOURCES server/main.c
             server/config/ini_parse.c
             server/config/parser.c
             server/platform/platform.c
+            server/platform/nand_device.c
             server/platform/demo/backing.c
             server/platform/demo/main.c
             server/platform/pid_lock.c)
