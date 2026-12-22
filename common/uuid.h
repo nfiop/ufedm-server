@@ -18,10 +18,10 @@ typedef struct {
 } uuid_v4_t;
 
 /* 36 characters + 1 null terminator */
-#define UUID_v4_STRING_LEN (37)
+#define UUID_V4_STRING_LEN (37)
 
 typedef struct {
-	char8_t chars[UUID_v4_STRING_LEN];
+	char8_t chars[UUID_V4_STRING_LEN];
 } uuid_v4_string_t;
 
 int uuid_generate_new_v4(uuid_v4_t *uuid);
