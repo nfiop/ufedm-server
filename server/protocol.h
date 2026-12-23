@@ -95,6 +95,9 @@ struct imnand_request {
 
 	/* Either a block or page ID */
 	uint64_t index;
+
+	/* For I/O ops that require "authentication" */
+	uuid_v4_t cookie;
 };
 
 #endif

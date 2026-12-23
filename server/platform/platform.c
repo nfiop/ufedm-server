@@ -316,7 +316,8 @@ static void destroy_nand_device(struct nand_device *dev)
 	free(dev->chip_name);
 	free(dev->vendor_name);
 	dev->bus_slot = NULL;
-	dev->cookie = NULL;
+	dev->conf.owned = false;
+	uuid_v4_destroy(&dev->conf.cookie);
 	free(dev);
 }
 

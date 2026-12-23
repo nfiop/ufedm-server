@@ -30,42 +30,19 @@
 /* Imported from QCBOR */
 #include "qcbor/qcbor.h"
 
-typedef enum {
-	IO_CMD_RC_SUCCESS,
-
-	/* Incorrect I/O settings, device not reachable, device status needs
-	 * refresh after hot swap, etc.
-	 */
-	IO_CMD_RC_DEVICE_UNAVAILABLE,
-	IO_CMD_RC_DEVICE_ADDRESS_NOT_REACHABLE,
-	IO_CMD_RC_DEVICE_SELECTED_ADDRESS_OUT_OF_BOUNDS,
-	IO_CMD_RC_DEVICE_STATUS_NOT_COHERENT,
-
-	/* ECC status and errors */
-	IO_CMD_RC_DEVICE_INCORRECT_ECC_STATUS,
-	IO_CMD_RC_DEVICE_ECC_STRENGTH_NOT_RECOGNIZED,
-	IO_CMD_RC_DEVICE_ECC_FAILED,
-
-	/* Some safety guards */
-	IO_CMD_RC_DEVICE_SCRUB_DISALLOWED,
-	IO_CMD_RC_DEVICE_VALIDATION_NOT_PASSED,
-} io_cmd_rc_t;
-
 /* Strictly used as a vtable for server handling of commands */
 struct platform_io_ops {
-	io_cmd_rc_t (*write_page)(struct nand_device *device,
-	    size_t eraseblock_idx, size_t page_idx, const uint8_t *buf,
-	    size_t len);
-	io_cmd_rc_t (*read_page)(struct nand_device *device,
-	    size_t eraseblock_idx, size_t page_idx, uint8_t *buf,
-	    size_t maxlen);
-	io_cmd_rc_t (*erase_block)(
-	    struct nand_device *device, size_t eraseblock_idx);
-	io_cmd_rc_t (*erase_all_blocks)(struct nand_device *device);
+	errno_t (*write_page)(const struct nand_device *device, idx_t page_idx,
+	    const uint8_t *buf, size_t len);
+	errno_t (*read_page)(const struct nand_device *device, idx_t page_idx,
+	    uint8_t *buf, size_t maxlen);
+	errno_t (*erase_block)(
+	    struct nand_device *device, idx_t eraseblock_idx);
+	errno_t (*erase_all_blocks)(struct nand_device *device);
 
-	io_cmd_rc_t (*load_mtd_configuration)(
+	errno_t (*load_mtd_configuration)(
 	    struct nand_device *device, json_t *root_document);
-	io_cmd_rc_t (*unload_mtd_configuration)(struct nand_device *device);
+	errno_t (*unload_mtd_configuration)(struct nand_device *device);
 };
 
 struct platform {
@@ -150,5 +127,10 @@ errno_t platform_encode_qcbor_devices_map(
     struct platform *platform, struct byte_buffer *buf);
 #define GLOBAL_PLATFORM_ENCODE_DEVICES_MAP(__buf)                              \
 	platform_encode_qcbor_devices_map(&g_platform, __buf)
+
+#define GLOBAL_PLATFRM_IO_DISPATCH(__rc, __function_name, ...)                 \
+	do {                                                                   \
+		__rc = g_platform.io_ops->__function_name(__VA_ARGS__);        \
+	} while (0)
 
 #endif

@@ -76,6 +76,7 @@ errno_t nand_device_base_init(
 	if (device->bus_type == NAND_DEVICE_INTF_BUS_TYPE_PARALLEL)
 		device->parallel_spec_type = desc->parallel_spec_type;
 
+	device->conf.owned = false;
 	return 0;
 
 free_chip_name:
@@ -150,6 +151,14 @@ void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
 		/* Don't include null termination */
 		name_text.len = sizeof(uuid_output.chars) - 1;
 		QCBOREncode_AddTextToMapSZ(ctx, "uuid", name_text);
-		QCBOREncode_AddBoolToMap(ctx, "owned", device->cookie != NULL);
+		QCBOREncode_AddBoolToMap(ctx, "owned", device->conf.owned);
+		/* No need to print this string if nobody owns the device */
+		if (device->conf.owned) {
+			uuid_v4_to_string(&device->conf.cookie, &uuid_output);
+			name_text.ptr = uuid_output.chars;
+			/* Don't include null termination */
+			name_text.len = sizeof(uuid_output.chars) - 1;
+			QCBOREncode_AddTextToMapSZ(ctx, "cookie", name_text);
+		}
 	}
 }

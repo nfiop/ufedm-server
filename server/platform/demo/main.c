@@ -28,45 +28,42 @@
 #define DEFAULT_NAND_PAGES_PER_BLOCK 64
 #define DEFAULT_NAND_BLOCKS_PER_CHIP 1024
 
-
-static io_cmd_rc_t demo_write_page(struct nand_device *device,
-    size_t eraseblock_idx, size_t page_idx, const uint8_t *buf, size_t len)
+static errno_t demo_write_page(const struct nand_device *device, idx_t page_idx,
+    const uint8_t *buf, size_t len)
 {
 	UNUSED(device);
-	UNUSED(eraseblock_idx);
 	UNUSED(page_idx);
 	UNUSED(buf);
 	UNUSED(len);
 
-	return IO_CMD_RC_DEVICE_UNAVAILABLE;
+	return -EOPNOTSUPP;
 }
 
-static io_cmd_rc_t demo_read_page(struct nand_device *device,
-    size_t eraseblock_idx, size_t page_idx, uint8_t *buf, size_t len)
+static errno_t demo_read_page(
+    const struct nand_device *device, idx_t page_idx, uint8_t *buf, size_t len)
 {
 	UNUSED(device);
-	UNUSED(eraseblock_idx);
 	UNUSED(page_idx);
 	UNUSED(buf);
 	UNUSED(len);
 
-	return IO_CMD_RC_DEVICE_UNAVAILABLE;
+	return -EOPNOTSUPP;
 }
 
-static io_cmd_rc_t demo_erase_block(
-    struct nand_device *device, size_t eraseblock_idx)
+static errno_t demo_erase_block(
+    struct nand_device *device, idx_t eraseblock_idx)
 {
 	UNUSED(device);
 	UNUSED(eraseblock_idx);
 
-	return IO_CMD_RC_DEVICE_UNAVAILABLE;
+	return -EOPNOTSUPP;
 }
 
-static io_cmd_rc_t demo_erase_all_blocks(struct nand_device *device)
+static errno_t demo_erase_all_blocks(struct nand_device *device)
 {
 	UNUSED(device);
 
-	return IO_CMD_RC_DEVICE_UNAVAILABLE;
+	return -EOPNOTSUPP;
 }
 
 // TODO: Implement actual effective handlers

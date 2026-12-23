@@ -158,3 +158,8 @@ errno_t string_to_uuid_v4(const char *s, size_t len, uuid_v4_t *out)
 
 	return 0;
 }
+
+void uuid_v4_destroy(uuid_v4_t *uuid)
+{
+	memset(uuid->bytes, 0, sizeof(uuid->bytes));
+}

@@ -61,6 +61,7 @@ target_include_directories(ImNANDConnector PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/libs/os-lock
         ${UFEDMD_SRC_DIR}
         ${UFEDMD_LIB_JANSSON_INCLUDE_DIR}
+        ${UFEDM_DEV_LIB_INCLUDE_DIR}
         ${NGHTTP2_INCLUDE_DIR}
         ${QCBOR_INCLUDE_DIR})
 
