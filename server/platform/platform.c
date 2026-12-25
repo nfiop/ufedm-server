@@ -197,14 +197,14 @@ void platform_detach_nand_bus(
 {
 	struct nand_bus bus;
 	void *hashmap_ret;
+	MAYBE_UNUSED(hashmap_ret);
 
 	bus.unique_id = nand_bus_locator_to_u64(locator);
 
 	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
 
-	/* FIXME: Can we actually allow this to fail? */
 	hashmap_ret = (void *)hashmap_delete(platform->bus_adapters, &bus);
-	UNUSED(hashmap_ret);
+	assert(hashmap_ret != NULL);
 
 	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 }
