@@ -112,6 +112,15 @@ struct client {
 	client_t *next;
 };
 
+enum http_output_content_type {
+	HTTP_OUTPUT_CONTENT_TYPE_EMPTY,
+	HTTP_OUTPUT_CONTENT_TYPE_CBOR,
+	HTTP_OUTPUT_CONTENT_TYPE_PLAIN_TEXT,
+	HTTP_OUTPUT_CONTENT_TYPE_RAW_DATA,
+};
+
+typedef enum http_output_content_type http_output_content_type_t;
+
 struct job {
 	uv_work_t work;
 
@@ -119,6 +128,7 @@ struct job {
 	request_t *request;
 
 	unsigned http_response_code;
+	http_output_content_type_t output_content_type;
 	char8_t *result;
 	size_t result_len;
 

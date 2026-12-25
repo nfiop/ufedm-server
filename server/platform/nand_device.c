@@ -161,7 +161,8 @@ void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
 		uuid_v4_to_string(&device->uuid, &uuid_output);
 		name_text.ptr = uuid_output.chars;
 		/* Don't include null termination */
-		name_text.len = sizeof(uuid_output.chars) - 1;
+		name_text.len =
+		    STRING_VIEW_LENGTH_FROM_CHAR_BUFFER(uuid_output.chars);
 		QCBOREncode_AddTextToMapSZ(ctx, "uuid", name_text);
 		QCBOREncode_AddBoolToMap(ctx, "owned", device->conf.owned);
 		/* No need to print this string if nobody owns the device */
@@ -169,7 +170,8 @@ void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
 			uuid_v4_to_string(&device->conf.cookie, &uuid_output);
 			name_text.ptr = uuid_output.chars;
 			/* Don't include null termination */
-			name_text.len = sizeof(uuid_output.chars) - 1;
+			name_text.len = STRING_VIEW_LENGTH_FROM_CHAR_BUFFER(
+			    uuid_output.chars);
 			QCBOREncode_AddTextToMapSZ(ctx, "cookie", name_text);
 		}
 	}

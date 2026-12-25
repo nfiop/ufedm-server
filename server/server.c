@@ -4,6 +4,7 @@
  */
 
 #include "server/server.h"
+#include "server.h"
 #include <assert.h>
 #include <signal.h>
 #include <stdint.h>
@@ -433,18 +434,66 @@ static void flush_http2(client_t *c)
 	update_client_state(c);
 }
 
+static void output_content_type_to_output_content_header(
+    http_output_content_type_t output_content_type,
+    byte_buffer_t *output_content_header)
+{
+	switch (output_content_type) {
+	case HTTP_OUTPUT_CONTENT_TYPE_EMPTY:
+		output_content_header->buf = CHAR_BUFFER_AS_BYTE_BUFFER_POINTER(
+		    HTTP_CONTENT_TYPE_RAW_DATA_STR);
+		output_content_header->length =
+		    STRING_VIEW_LENGTH_FROM_CHAR_BUFFER(
+			HTTP_CONTENT_TYPE_RAW_DATA_STR);
+		break;
+	case HTTP_OUTPUT_CONTENT_TYPE_CBOR:
+		output_content_header->buf = CHAR_BUFFER_AS_BYTE_BUFFER_POINTER(
+		    HTTP_CONTENT_TYPE_CBOR_STR);
+		output_content_header->length =
+		    STRING_VIEW_LENGTH_FROM_CHAR_BUFFER(
+			HTTP_CONTENT_TYPE_CBOR_STR);
+		break;
+	case HTTP_OUTPUT_CONTENT_TYPE_PLAIN_TEXT:
+		output_content_header->buf = CHAR_BUFFER_AS_BYTE_BUFFER_POINTER(
+		    HTTP_CONTENT_TYPE_PLAIN_TEXT_STR);
+		output_content_header->length =
+		    STRING_VIEW_LENGTH_FROM_CHAR_BUFFER(
+			HTTP_CONTENT_TYPE_PLAIN_TEXT_STR);
+		break;
+	case HTTP_OUTPUT_CONTENT_TYPE_RAW_DATA:
+		output_content_header->buf = CHAR_BUFFER_AS_BYTE_BUFFER_POINTER(
+		    HTTP_CONTENT_TYPE_RAW_DATA_STR);
+		output_content_header->length =
+		    STRING_VIEW_LENGTH_FROM_CHAR_BUFFER(
+			HTTP_CONTENT_TYPE_RAW_DATA_STR);
+		break;
+	default:
+		ASSERTION_NOT_REACHED();
+		break;
+	}
+}
+
 /*
  * Response submission (EVENT LOOP ONLY). Takes ownership of body, which may be
  * NULL for a response without a body. Doesn't flush: the caller does, since
  * this is also called from inside nghttp2 callbacks.
  */
 static void submit_response(client_t *c, int32_t stream_id,
-    unsigned http_res_code, char8_t *body, size_t body_len)
+    unsigned http_res_code, char8_t *body, size_t body_len,
+    http_output_content_type_t output_content_type)
 {
 	int rv;
 	stream_ctx_t *s;
 	char status_value[4];
 	nghttp2_data_provider2 provider;
+	byte_buffer_t output_content_header;
+
+	output_content_type_to_output_content_header(
+	    output_content_type, &output_content_header);
+
+	nghttp2_nv headers[] = {MAKE_NV(":status", status_value, 3),
+	    MAKE_NV("content-type", output_content_header.buf,
+		output_content_header.length)};
 
 	s = nghttp2_session_get_stream_user_data(c->session, stream_id);
 	if (!s) {
@@ -458,12 +507,6 @@ static void submit_response(client_t *c, int32_t stream_id,
 	if (http_res_code < 100 || http_res_code > 999)
 		http_res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
 	snprintf(status_value, sizeof(status_value), "%03u", http_res_code);
-
-	// FIXME: Content type can text/plain but might be CBOR encoded too
-	// or just raw binary.
-	nghttp2_nv headers[] = {
-	    MAKE_NV(":status", status_value, 3),
-	    MAKE_NV("content-type", "text/plain", sizeof("text/plain") - 1)};
 
 	s->resp_body = body;
 	s->resp_len = body ? body_len : 0;
@@ -514,7 +557,8 @@ static void submit_error_response(
 
 	/* If this fails, a response without a body is still sent. */
 	body = (char8_t *)strdup(text);
-	submit_response(c, stream_id, http_res_code, body, strlen(text));
+	submit_response(c, stream_id, http_res_code, body, strlen(text),
+	    HTTP_OUTPUT_CONTENT_TYPE_PLAIN_TEXT);
 }
 
 static int on_stream_close(nghttp2_session *session, int32_t stream_id,
@@ -559,7 +603,7 @@ static void after_work(uv_work_t *work, int status)
 				    : HTTP2_RES_CODE_INTERNAL_ERROR;
 
 		submit_response(c, job->request->stream_id, http_res_code,
-		    job->result, job->result_len);
+		    job->result, job->result_len, job->output_content_type);
 		job->result = NULL;
 
 		flush_http2(c);

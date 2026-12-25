@@ -24,6 +24,10 @@
 #define HTTP2_RES_CODE_GONE (410)
 #define HTTP2_RES_CODE_OK (200)
 
+#define HTTP_CONTENT_TYPE_CBOR_STR "application/cbor"
+#define HTTP_CONTENT_TYPE_PLAIN_TEXT_STR "text/plain"
+#define HTTP_CONTENT_TYPE_RAW_DATA_STR "application/octet-stream"
+
 typedef unsigned http_res_code_t;
 
 enum imnand_protocol_cmd {
