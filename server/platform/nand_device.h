@@ -109,7 +109,7 @@ struct nand_device {
 	nand_device_intf_bus_type_t bus_type;
 	nand_device_parallel_spec_type_t parallel_spec_type;
 
-	struct nand_bus_slot *bus_slot;
+	struct nand_device_bus_slot *bus_slot;
 
 	/* Private data, can be used for many purposes (demo devices
 	 * might put their internal buffer pointer here, etc).
@@ -119,7 +119,9 @@ struct nand_device {
 	void *priv;
 	void (*destroy_priv)(void *priv);
 
-	struct proxy_device_state proxy_state;
+	/* Stored in the private data */
+	struct proxy_device_state *proxy_state;
+
 	struct proxy_device_queue_state queues[PROXY_MAX_QUEUES_COUNT];
 
 	struct nand_device_mtd_conf conf;
@@ -139,5 +141,8 @@ errno_t verify_nand_device_geometry(
 
 void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
     const struct nand_device *device, idx_t slot_idx, bool extensive);
+
+int nand_device_create_proxy_queues_locked(struct nand_device *device);
+void nand_device_unload_proxy_configuration_locked(struct nand_device *device);
 
 #endif

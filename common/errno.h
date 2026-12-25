@@ -31,15 +31,15 @@ typedef int errno_t;
 
 #define CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(__rc, __exit_label)               \
 	do {                                                                   \
-		if (rc < 0) {                                                  \
+		if (__rc < 0) {                                                \
 			goto __exit_label;                                     \
 		}                                                              \
 	} while (0);
 
 #define CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(__rc)                               \
 	do {                                                                   \
-		if (rc < 0) {                                                  \
-			return rc;                                             \
+		if (__rc < 0) {                                                \
+			return __rc;                                           \
 		}                                                              \
 	} while (0);
 

@@ -42,6 +42,9 @@ static struct server_context s_context;
 struct platform g_platform;
 hotplug_queue_t g_hotplug_queue;
 
+/* Needed for ufedmd library */
+int verbose_level;
+
 static void (*platform_exit)(void);
 
 struct options g_opts = {

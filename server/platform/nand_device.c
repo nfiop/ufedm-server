@@ -5,7 +5,19 @@
 
 #include "server/platform/nand_device.h"
 
+#include "server/platform/nand_bus.h"
+
 #include "ufedmd-common/ints.h"
+
+#include "common/locking.h"
+
+/* From libufedmd */
+#include "config/file_parser.h"
+#include "config/return_codes.h"
+#include "config/scheme.h"
+#include "pipeline/standard_pipeline.h"
+#include "ufedmd-common/array.h"
+#include "ufedmd_return_codes.h"
 
 errno_t nand_device_descriptor_init(struct nand_device_descriptor *desc,
     char *chip_name, char *vendor_name,
@@ -161,4 +173,91 @@ void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
 			QCBOREncode_AddTextToMapSZ(ctx, "cookie", name_text);
 		}
 	}
+}
+
+static void destroy_queues(
+    struct proxy_device_queue_state *queues, size_t array_size)
+{
+	size_t i;
+	for (i = 0; i < array_size; i++) {
+		proxy_device_destroy_queue_state(&queues[i]);
+	}
+}
+
+static int __thread_priv_create(void **privp, void *udata)
+{
+	int ret;
+	ufedmd_rc_t _ret;
+	struct standard_pipeline_thread_priv *priv;
+	struct nand_device *device = udata;
+
+	priv = zalloc_obj(priv);
+	if (!priv) {
+		ret = -ENOMEM;
+		goto exit;
+	}
+
+	priv->device = device->proxy_state;
+
+	/* FIXME: This initializes a pipeline for read and write contexts.
+	 * We should be creating a smaller scheme focused on either type.
+	 */
+	_ret = initialize_nand_pipeline_scheme(
+	    &priv->scheme, &priv->device->mtd_info, &device->conf.scheme);
+	if (UFEDMD_RC_CHECK_FAILURE(_ret)) {
+		ret = -EINVAL;
+		goto exit;
+	}
+
+	ret = 0;
+	*privp = priv;
+
+exit:
+	return ret;
+}
+
+static void __thread_priv_teardown(void *priv)
+{
+	struct standard_pipeline_thread_priv *_priv = priv;
+	destroy_nand_pipeline_scheme(&_priv->scheme);
+	free(_priv);
+}
+
+int nand_device_create_proxy_queues_locked(struct nand_device *device)
+{
+	ASSERT_RWLOCK_IS_NOT_ACQUIRED_EXCLUSIVELY(
+	    &device->bus_slot->device_lock);
+
+	int queues_initialized_count;
+	struct proxy_queue_func_ops ops = {
+	    .fatal_stop = NULL,
+	    .write = standard_pipeline_write_process,
+	    .read = standard_pipeline_read_process,
+	};
+
+	queues_initialized_count = proxy_device_initialize_queues(
+	    device->proxy_state, device->queues, ARRAY_SIZE(device->queues),
+	    &ops, __thread_priv_create, device, __thread_priv_teardown);
+
+	if (queues_initialized_count < 0)
+		return queues_initialized_count;
+
+	if (queues_initialized_count != ARRAY_SIZE(device->queues)) {
+		destroy_queues(device->queues, queues_initialized_count);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+void nand_device_unload_proxy_configuration_locked(struct nand_device *device)
+{
+	ASSERT_RWLOCK_IS_NOT_ACQUIRED_EXCLUSIVELY(
+	    &device->bus_slot->device_lock);
+
+	/* First, unload queues and proxy cfg */
+	destroy_queues(device->queues, ARRAY_SIZE(device->queues));
+	destroy_cfg_scheme(&device->conf.scheme);
+	uuid_v4_destroy(&device->conf.cookie);
+	device->conf.owned = false;
 }

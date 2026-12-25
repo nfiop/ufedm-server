@@ -96,11 +96,11 @@ void platform_detach_nand_bus(
 errno_t platform_nand_bus_attach_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id,
     const struct nand_device_descriptor *new_device, void *priv,
-    void (*destroy_priv)(void *priv));
-#define GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(                                    \
-    __bus_locator, __slot_id, __new_device, __priv, __priv_destroy)            \
+    void (*destroy_priv)(void *priv), struct proxy_device_state *proxy_state);
+#define GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(__bus_locator, __slot_id,           \
+    __new_device, __priv, __priv_destroy, __proxy_state)                       \
 	platform_nand_bus_attach_device(&g_platform, __bus_locator, __slot_id, \
-	    __new_device, __priv, __priv_destroy)
+	    __new_device, __priv, __priv_destroy, __proxy_state)
 
 errno_t platform_nand_bus_detach_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id);

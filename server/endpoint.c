@@ -12,11 +12,22 @@
 #include "common/parse_int.h"
 
 /* Imported from libufedmd */
+#include "config/file_parser.h"
+#include "config/return_codes.h"
+#include "pipeline/standard_pipeline.h"
+#include "ufedmd-common/array.h"
 #include "ufedmd-common/byte_buffer.h"
 #include "ufedmd-common/macros.h"
+#include "ufedmd_return_codes.h"
 
 /* Imported from QCBOR */
 #include "qcbor/qcbor.h"
+
+#define ENDPOINT_SET_NO_OUTPUT(__bufp, __lenp)                                 \
+	do {                                                                   \
+		*__bufp = NULL;                                                \
+		*__lenp = 0;                                                   \
+	} while (0)
 
 typedef int (*cmd_parse_func_t)(
     struct imnand_request *r, size_t parameter_idx, const char *parameter);
@@ -453,6 +464,35 @@ static inline void init_readonly_uuid_based_no_input_with_output_cmd_context(
 	context->on_find_after_uuid_matches = on_find_after_uuid_matches;
 }
 
+struct uuid_based_with_input_with_output_cmd_context {
+	struct uuid_based_context_header hdr;
+	/* The input is inside the body request */
+	const struct request_body *body;
+
+	/* The command allocates this buffer and return it to the handler
+	 * upon success.
+	 */
+	char8_t **outbuf;
+	size_t *outbuf_size;
+
+	errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	    struct uuid_based_with_input_with_output_cmd_context *context);
+};
+
+static inline void init_uuid_based_with_input_with_output_cmd_context(
+    struct uuid_based_with_input_with_output_cmd_context *context,
+    const struct imnand_request *details, const struct request_body *body,
+    char8_t **outbuf, size_t *outbuf_size,
+    errno_t (*on_find_after_uuid_matches)(struct nand_device *device,
+	struct uuid_based_with_input_with_output_cmd_context *context))
+{
+	context->hdr.details = details;
+	context->body = body;
+	context->outbuf = outbuf;
+	context->outbuf_size = outbuf_size;
+	context->on_find_after_uuid_matches = on_find_after_uuid_matches;
+}
+
 static errno_t check_matching_uuid_in_header(
     const struct nand_device *device, void *udata)
 {
@@ -495,32 +535,82 @@ static errno_t on_find_dispatch_no_input_with_output_cb(
 	return context->on_find_after_uuid_matches(device, udata);
 }
 
-static errno_t load_mtd_on_find(struct nand_device *device,
-    struct uuid_based_with_input_no_output_cmd_context *context)
+static errno_t on_find_dispatch_with_input_with_output_cb(
+    struct nand_device *device, void *udata)
 {
-	// TODO: Implement this.
-	UNUSED(device);
-	UNUSED(context);
-	LOG_ERROR("%s: Unimplemented\n", __func__);
-	return -ENOSYS;
+	errno_t rc;
+	struct uuid_based_with_input_with_output_cmd_context *context;
+	rc = check_matching_uuid_in_header(device, udata);
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+	context = udata;
+	return context->on_find_after_uuid_matches(device, udata);
+}
+
+static errno_t load_mtd_on_find(struct nand_device *device,
+    struct uuid_based_with_input_with_output_cmd_context *context)
+{
+	errno_t rc;
+	uuid_v4_string_view_t *outbuf;
+	uuid_v4_t new_cookie;
+	cfg_return_code_t cfg_ret;
+	byte_buffer_t body_buffer;
+
+	/* Generate UUIDv4 for cookie and copy its string to the output buffer
+	 */
+	rc = uuid_generate_new_v4(&new_cookie);
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
+
+	/* Without null termination */
+	outbuf = malloc(sizeof(uuid_v4_string_view_t));
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(outbuf != NULL, ENOMEM, l_exit);
+
+	uuid_v4_to_string_view(&new_cookie, outbuf);
+	memcpy(&device->conf.cookie, &new_cookie, sizeof(new_cookie));
+
+	body_buffer.buf =
+	    CHAR_BUFFER_AS_BYTE_BUFFER_POINTER(context->body->buf);
+	body_buffer.length = context->body->len;
+
+	// FIXME: There's basically no way of understanding why
+	// this failed until we actually build an output buffer
+	// for either a UUID or error message, using a CBOR encoded
+	// structure.
+	cfg_ret =
+	    proxy_cfg_parse_config_buffer(&body_buffer, &device->conf.scheme);
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
+	    !CFG_RC_CHECK_FAILURE(cfg_ret), EINVAL, free_buf);
+
+	rc = nand_device_create_proxy_queues_locked(device);
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_configuration_scheme);
+
+	*context->outbuf = (uint8_t *)outbuf;
+	*context->outbuf_size = sizeof(uuid_v4_string_view_t);
+	device->conf.owned = true;
+	return 0;
+
+destroy_configuration_scheme:
+	destroy_cfg_scheme(&device->conf.scheme);
+free_buf:
+	free(outbuf);
+l_exit:
+	return rc;
 }
 
 static http_res_code_t load_mtd_cmd(
     request_t *r, char8_t **outbuf, size_t *outbuf_size)
 {
 	http_res_code_t res_code;
-	struct uuid_based_with_input_no_output_cmd_context context;
 
-	UNUSED(outbuf);
-	UNUSED(outbuf_size);
+	struct uuid_based_with_input_with_output_cmd_context context;
 
 	if (r->body.len == 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
-	init_uuid_based_with_input_no_output_cmd_context(
-	    &context, &r->request_details, &r->body, load_mtd_on_find);
+	init_uuid_based_with_input_with_output_cmd_context(&context,
+	    &r->request_details, &r->body, outbuf, outbuf_size,
+	    load_mtd_on_find);
 	res_code = find_nand_device_and_dispatch_mutating_cb(
-	    r, &context, on_find_dispatch_with_input_no_output_cb);
+	    r, &context, on_find_dispatch_with_input_with_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
 		goto l_exit;
 
@@ -531,16 +621,11 @@ l_exit:
 static errno_t unload_mtd_on_find(struct nand_device *device,
     struct uuid_based_no_input_no_output_cmd_context *context)
 {
-	UNUSED(device);
 	UNUSED(context);
-	/* TODO: Implement this. Something like this -
-	 * ```
-	 * ... some code ...
-	 * device->conf.owned = false;
-	 * uuid_v4_destroy(&device->conf.cookie);
-	 * ```
-	 */
-	return -ENOSYS;
+	if (!device->conf.owned)
+		return -EINVAL;
+	nand_device_unload_proxy_configuration_locked(device);
+	return 0;
 }
 
 static http_res_code_t unload_mtd_cmd(
@@ -548,9 +633,6 @@ static http_res_code_t unload_mtd_cmd(
 {
 	http_res_code_t res_code;
 	struct uuid_based_no_input_no_output_cmd_context context;
-
-	UNUSED(outbuf);
-	UNUSED(outbuf_size);
 
 	if (r->body.len != 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
@@ -562,12 +644,13 @@ static http_res_code_t unload_mtd_cmd(
 	if (res_code != HTTP2_RES_CODE_OK)
 		goto l_exit;
 
+	ENDPOINT_SET_NO_OUTPUT(outbuf, outbuf_size);
 l_exit:
 	return res_code;
 }
 
 static errno_t reload_mtd_on_find(struct nand_device *device,
-    struct uuid_based_with_input_no_output_cmd_context *context)
+    struct uuid_based_with_input_with_output_cmd_context *context)
 {
 	errno_t rc;
 	struct uuid_based_no_input_no_output_cmd_context unload_context;
@@ -593,18 +676,17 @@ static http_res_code_t reload_mtd_cmd(
     request_t *r, char8_t **outbuf, size_t *outbuf_size)
 {
 	http_res_code_t res_code;
-	struct uuid_based_with_input_no_output_cmd_context context;
 
-	UNUSED(outbuf);
-	UNUSED(outbuf_size);
+	struct uuid_based_with_input_with_output_cmd_context context;
 
 	if (r->body.len == 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
-	init_uuid_based_with_input_no_output_cmd_context(
-	    &context, &r->request_details, &r->body, reload_mtd_on_find);
+	init_uuid_based_with_input_with_output_cmd_context(&context,
+	    &r->request_details, &r->body, outbuf, outbuf_size,
+	    reload_mtd_on_find);
 	res_code = find_nand_device_and_dispatch_mutating_cb(
-	    r, &context, on_find_dispatch_with_input_no_output_cb);
+	    r, &context, on_find_dispatch_with_input_with_output_cb);
 	if (res_code != HTTP2_RES_CODE_OK)
 		goto l_exit;
 
@@ -627,9 +709,6 @@ static http_res_code_t erase_device_all_blocks_cmd(
 	http_res_code_t res_code;
 	struct uuid_based_no_input_no_output_cmd_context context;
 
-	UNUSED(outbuf);
-	UNUSED(outbuf_size);
-
 	if (r->body.len != 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
@@ -640,6 +719,7 @@ static http_res_code_t erase_device_all_blocks_cmd(
 	if (res_code != HTTP2_RES_CODE_OK)
 		goto l_exit;
 
+	ENDPOINT_SET_NO_OUTPUT(outbuf, outbuf_size);
 l_exit:
 	return res_code;
 }
@@ -659,8 +739,6 @@ static http_res_code_t erase_device_block_cmd(
 	http_res_code_t res_code;
 	struct uuid_based_no_input_no_output_cmd_context context;
 
-	UNUSED(outbuf);
-	UNUSED(outbuf_size);
 
 	if (r->body.len != 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
@@ -672,6 +750,7 @@ static http_res_code_t erase_device_block_cmd(
 	if (res_code != HTTP2_RES_CODE_OK)
 		goto l_exit;
 
+	ENDPOINT_SET_NO_OUTPUT(outbuf, outbuf_size);
 l_exit:
 	return res_code;
 }
@@ -704,9 +783,6 @@ static http_res_code_t write_device_page_cmd(
 	http_res_code_t res_code;
 	struct uuid_based_with_input_no_output_cmd_context context;
 
-	UNUSED(outbuf);
-	UNUSED(outbuf_size);
-
 	if (r->body.len == 0)
 		return HTTP2_RES_CODE_BAD_REQUEST;
 
@@ -717,6 +793,7 @@ static http_res_code_t write_device_page_cmd(
 	if (res_code != HTTP2_RES_CODE_OK)
 		goto l_exit;
 
+	ENDPOINT_SET_NO_OUTPUT(outbuf, outbuf_size);
 l_exit:
 	return res_code;
 }

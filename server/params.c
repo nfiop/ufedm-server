@@ -18,6 +18,8 @@
 
 #include "server/version.h"
 
+extern int verbose_level;
+
 static void print_usage(const char *prog)
 {
 	printf("Usage: %s [OPTIONS]\n"
@@ -63,6 +65,7 @@ errno_t parse_args(int argc, char **argv, bool *should_exit)
 			break;
 
 		case 'v':
+			verbose_level++;
 			g_opts.verbose++;
 			break;
 

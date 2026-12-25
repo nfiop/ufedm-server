@@ -94,6 +94,15 @@ void uuid_v4_to_string(const uuid_v4_t *uuid, uuid_v4_string_t *new_str)
 	    b[11], b[12], b[13], b[14], b[15]);
 }
 
+void uuid_v4_to_string_view(
+    const uuid_v4_t *uuid, uuid_v4_string_view_t *new_str_view)
+{
+	uuid_v4_string_t tmp_str;
+	uuid_v4_to_string(uuid, &tmp_str);
+	memcpy(new_str_view->chars, tmp_str.chars,
+	    UUID_V4_STRING_LEN_WITHOUT_NULL_TERMINATION);
+}
+
 bool uuid_v4_equals(const uuid_v4_t *uuid_a, const uuid_v4_t *uuid_b)
 {
 	return !strncmp(

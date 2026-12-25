@@ -459,6 +459,8 @@ static void submit_response(client_t *c, int32_t stream_id,
 		http_res_code = HTTP2_RES_CODE_INTERNAL_ERROR;
 	snprintf(status_value, sizeof(status_value), "%03u", http_res_code);
 
+	// FIXME: Content type can text/plain but might be CBOR encoded too
+	// or just raw binary.
 	nghttp2_nv headers[] = {
 	    MAKE_NV(":status", status_value, 3),
 	    MAKE_NV("content-type", "text/plain", sizeof("text/plain") - 1)};
