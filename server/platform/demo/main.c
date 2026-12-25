@@ -20,6 +20,8 @@
 #include "server/platform/demo/backing.h"
 #include "server/platform/platform.h"
 
+#include "emulated-proxy-mtd/dev.h"
+
 #include "ufedmd-common/ints.h"
 #include "ufedmd-common/macros.h"
 
@@ -106,6 +108,14 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	priv = zalloc_obj(priv);
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(priv != NULL, ENOMEM, l_exit);
 
+	rc = proxy_device_open_emulated(geometry->page_data_size *
+					    geometry->pages_per_block *
+					    geometry->blocks_cnt,
+	    geometry->page_data_size * geometry->pages_per_block,
+	    geometry->page_data_size, geometry->page_oob_size,
+	    &priv->proxy_state);
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_priv);
+
 	total_eraseblock_size =
 	    (geometry->page_data_size + geometry->page_oob_size) *
 	    geometry->pages_per_block;
@@ -125,8 +135,8 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	/* If this fails, the destroy sequence in the attach "process" will
 	 * destroy & free the private data as well.
 	 */
-	rc = GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(
-	    locator, 0, &desc, priv, destroy_demo_nand_device_private_data);
+	rc = GLOBAL_PLATFORM_ATTACH_NAND_DEVICE(locator, 0, &desc, priv,
+	    destroy_demo_nand_device_private_data, &priv->proxy_state);
 
 	return rc;
 free_priv:

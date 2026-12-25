@@ -77,3 +77,10 @@ set(UFEDMD_LIB_ARCHIVE
 set(UFEDMD_LIB_INCLUDE_DIR
     "${UFEDMD_LIB_INSTALL_DIR}/include"
 )
+
+# Definition for libufedm-dev library so it can be used in this
+# program as well.
+set(UFEDM_DEV_LIBRARY
+    "${UFEDM_DEV_LIB_INSTALL_DIR}/lib/libufedm-dev.a"
+)
+

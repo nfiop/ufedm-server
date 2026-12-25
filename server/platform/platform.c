@@ -13,8 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ufedmd-common/ints.h"
-#include "ufedmd-common/macros.h"
+#include "common/locking.h"
 
 static idx_t get_new_bus_index(struct platform *platform)
 {
@@ -48,11 +47,37 @@ static uint64_t nand_bus_hash(const void *item, uint64_t seed0, uint64_t seed1)
 	    &val->unique_id, sizeof(val->unique_id), seed0, seed1);
 }
 
+static void destroy_nand_device(struct nand_device *dev)
+{
+	ASSERT_RWLOCK_IS_NOT_ACQUIRED_EXCLUSIVELY(&dev->bus_slot->device_lock);
+	nand_device_unload_proxy_configuration_locked(dev);
+
+	/* Now we should be able to retire everything else.
+	 * The private data contains the actual proxy state too, so it
+	 * should be gone in that call.
+	 */
+	dev->destroy_priv(dev->priv);
+	free(dev->priv);
+	free(dev->chip_name);
+	free(dev->vendor_name);
+	dev->bus_slot = NULL;
+	dev->proxy_state = NULL;
+	free(dev);
+}
+
+/* slot->device_lock should be locked */
+static void release_nand_bus_slot_from_device_locked(
+    struct nand_device_bus_slot *slot)
+{
+	destroy_nand_device(slot->device);
+	slot->device = NULL;
+}
+
 static void nand_bus_slot_destroy(struct nand_device_bus_slot *bus_slot)
 {
 	pthread_rwlock_wrlock(&bus_slot->device_lock);
-	// if (bus_slot->device != NULL)
-	// 	free()
+	if (bus_slot->device)
+		release_nand_bus_slot_from_device_locked(bus_slot);
 	pthread_rwlock_unlock(&bus_slot->device_lock);
 
 	bus_slot->bus = NULL;
@@ -309,26 +334,6 @@ static errno_t find_nand_bus_locked(struct platform *platform,
 	return 0;
 }
 
-static void destroy_nand_device(struct nand_device *dev)
-{
-	dev->destroy_priv(dev->priv);
-	free(dev->priv);
-	free(dev->chip_name);
-	free(dev->vendor_name);
-	dev->bus_slot = NULL;
-	dev->conf.owned = false;
-	uuid_v4_destroy(&dev->conf.cookie);
-	free(dev);
-}
-
-/* slot->device_lock should be locked */
-static void release_nand_bus_slot_from_device_locked(
-    struct nand_device_bus_slot *slot)
-{
-	destroy_nand_device(slot->device);
-	slot->device = NULL;
-}
-
 errno_t platform_nand_bus_detach_device(
     struct platform *platform, const nand_bus_locator_t *locator, idx_t slot_id)
 {
@@ -440,10 +445,12 @@ static errno_t attach_device_to_bus_slot(
 	errno_t rc = 0;
 
 	pthread_rwlock_wrlock(&slot->device_lock);
-	if (!slot->device)
+	if (!slot->device) {
+		dev->bus_slot = slot;
 		slot->device = dev;
-	else
+	} else {
 		rc = -EEXIST;
+	}
 	pthread_rwlock_unlock(&slot->device_lock);
 
 	return rc;
@@ -501,7 +508,7 @@ l_exit:
 errno_t platform_nand_bus_attach_device(struct platform *platform,
     const nand_bus_locator_t *locator, idx_t slot_id,
     const struct nand_device_descriptor *new_device_descriptor, void *priv,
-    void (*destroy_priv)(void *priv))
+    void (*destroy_priv)(void *priv), struct proxy_device_state *proxy_state)
 {
 	errno_t rc;
 	struct nand_device *new_dev;
@@ -509,6 +516,8 @@ errno_t platform_nand_bus_attach_device(struct platform *platform,
 	rc = create_new_nand_device(
 	    &new_dev, new_device_descriptor, priv, destroy_priv);
 	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, l_exit);
+
+	new_dev->proxy_state = proxy_state;
 
 	rc = find_bus_and_attach_device_to_slot(
 	    platform, locator, slot_id, new_dev);

@@ -16,6 +16,9 @@
 #include <windows.h>
 #endif
 
+/* From libufedm-dev */
+#include "ufedm_proxy_dev.h"
+
 struct emulated_nand_device_backing {
 	struct eraseblock_metadata *blocks;
 
@@ -29,6 +32,8 @@ struct emulated_nand_device_backing {
 
 	/* Backing file, conforms to a certain format */
 	int backing_fd;
+
+	struct proxy_device_state proxy_state;
 };
 
 int demo_backing_file_open(const char *backing_file_path,

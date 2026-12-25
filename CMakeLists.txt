@@ -2,11 +2,14 @@ cmake_minimum_required(VERSION 3.20)
 
 project(ImNANDConnector C)
 
+# Order does matter here - for example, Jansson cmake file uses
+# a definition from ufedmd cmake file.
 include (libs/ufedmd.cmake)
 include (libs/uv.cmake)
 include (libs/nghttp2.cmake)
 include (libs/inih.cmake)
 include (libs/qcbor.cmake)
+include (libs/jansson.cmake)
 
 set(UFEDMD_EXTERNAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/libs/ufedmd)
 set(UFEDMD_SRC_DIR ${UFEDMD_EXTERNAL_DIR}/src)
@@ -65,7 +68,15 @@ target_include_directories(ImNANDConnector PRIVATE
         ${NGHTTP2_INCLUDE_DIR}
         ${QCBOR_INCLUDE_DIR})
 
-set(BASE_LIBRARIES uv_a inih nghttp2 QCBOR ${JANSSON_LIBRARY} ${UFEDMD_LIB_ARCHIVE})
+# Sadly, order does matter here too... ufedmd needs jansson so it appears
+# after it. And ufedmd needs ufedm-dev too.
+set(BASE_LIBRARIES uv_a 
+                   inih
+                   nghttp2
+                   QCBOR 
+                   ${UFEDMD_LIB_ARCHIVE}
+                   jansson
+                   ${UFEDM_DEV_LIBRARY})
 
 target_link_libraries(ImNANDConnector PRIVATE ${BASE_LIBRARIES} ${PLATFORM_LIBRARIES})
 target_compile_definitions(ImNANDConnector PRIVATE ${PLATFORM_DEFINITIONS})
