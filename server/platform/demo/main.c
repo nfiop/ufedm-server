@@ -74,8 +74,6 @@ static struct platform_io_ops demo_ops = {
     .read_page = demo_read_page,
     .erase_block = demo_erase_block,
     .erase_all_blocks = demo_erase_all_blocks,
-    .load_mtd_configuration = NULL,
-    .unload_mtd_configuration = NULL,
 };
 
 void destroy_demo_nand_device_private_data(void *priv)

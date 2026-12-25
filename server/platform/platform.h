@@ -39,10 +39,6 @@ struct platform_io_ops {
 	errno_t (*erase_block)(
 	    struct nand_device *device, idx_t eraseblock_idx);
 	errno_t (*erase_all_blocks)(struct nand_device *device);
-
-	errno_t (*load_mtd_configuration)(
-	    struct nand_device *device, json_t *root_document);
-	errno_t (*unload_mtd_configuration)(struct nand_device *device);
 };
 
 struct platform {
