@@ -879,6 +879,143 @@ l_exit:
 	return rc;
 }
 
+static errno_t write_block_to_mtd_on_find(struct nand_device *device,
+    struct uuid_based_with_input_no_output_cmd_context *context)
+{
+	errno_t rc;
+	idx_t block;
+	uint8_t *buf, *cur;
+	size_t len;
+	size_t page_index, last_page_index;
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    device->conf.owned, context->hdr.errno_buf, EINVAL, l_exit);
+
+	block = context->hdr.details->index;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    block < device->geometry.blocks_cnt, context->hdr.errno_buf, EINVAL,
+	    l_exit);
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    uuid_v4_equals(&context->hdr.details->cookie, &device->conf.cookie),
+	    context->hdr.errno_buf, EPERM, l_exit);
+
+	buf = (uint8_t *)context->body->buf;
+	len = context->body->len;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    len == device->eraseblock_data_size, context->hdr.errno_buf, EINVAL,
+	    l_exit);
+
+	page_index = device->geometry.pages_per_block * block;
+	last_page_index = device->geometry.pages_per_block * (block + 1);
+	cur = buf;
+	for (; page_index < last_page_index; page_index++) {
+		GLOBAL_PLATFRM_IO_DISPATCH(rc, write_page, device, page_index,
+		    cur, device->geometry.page_data_size,
+		    context->hdr.errno_buf);
+		CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO_AND_MESSAGE(
+		    rc, context->hdr.errno_buf, l_exit);
+		cur += device->geometry.page_data_size;
+	}
+
+l_exit:
+	return rc;
+}
+
+static errno_t write_device_block_cmd(request_t *r, char8_t **outbuf,
+    size_t *outbuf_size, struct errno_message_buf *errno_buf)
+{
+	errno_t rc;
+	struct uuid_based_with_input_no_output_cmd_context context;
+	ENDPOINT_HAS_NO_OUTPUT(outbuf, outbuf_size);
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len != 0, errno_buf, EINVAL, l_exit);
+
+	init_uuid_based_with_input_no_output_cmd_context(&context,
+	    &r->request_details, errno_buf, &r->body,
+	    write_block_to_mtd_on_find);
+	return find_nand_device_and_dispatch_mutating_cb(
+	    r, &context, on_find_dispatch_with_input_no_output_cb);
+l_exit:
+	return rc;
+}
+
+static errno_t read_block_from_mtd_on_find(const struct nand_device *device,
+    struct readonly_no_input_with_output_cmd_context *context)
+{
+	errno_t rc;
+	idx_t block;
+	size_t len;
+	uint8_t *buf, *cur;
+	size_t page_index, last_page_index;
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    device->conf.owned, context->hdr.errno_buf, EIO, l_exit);
+
+	block = context->hdr.details->index;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    block < device->geometry.blocks_cnt, context->hdr.errno_buf, EINVAL,
+	    l_exit);
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    uuid_v4_equals(&context->hdr.details->cookie, &device->conf.cookie),
+	    context->hdr.errno_buf, EPERM, l_exit);
+
+	/* We read a whole block - however, we don't read the OOB bytes
+	 * as the whole idea behind ufedm is to handle them transparently
+	 * for the user so the output data is usable and continuous.
+	 */
+	len =
+	    device->geometry.page_data_size * device->geometry.pages_per_block;
+	buf = malloc(len);
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    buf != NULL, context->hdr.errno_buf, ENOMEM, l_exit);
+
+	cur = buf;
+	page_index = device->geometry.pages_per_block * block;
+	last_page_index = device->geometry.pages_per_block * (block + 1);
+	for (; page_index < last_page_index; page_index++) {
+		GLOBAL_PLATFRM_IO_DISPATCH(rc, read_page, device, page_index,
+		    cur, device->geometry.page_data_size,
+		    context->hdr.errno_buf);
+		CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO_AND_MESSAGE(
+		    rc, context->hdr.errno_buf, free_buf);
+		cur += device->geometry.page_data_size;
+	}
+
+	*context->outbuf = buf;
+	*context->outbuf_size = len;
+	return 0;
+
+free_buf:
+	free(buf);
+l_exit:
+	return rc;
+}
+
+static errno_t read_device_block_cmd(request_t *r, char8_t **outbuf,
+    size_t *outbuf_size, struct errno_message_buf *errno_buf)
+{
+	errno_t rc;
+	struct readonly_no_input_with_output_cmd_context context;
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len == 0, errno_buf, EINVAL, l_exit);
+
+	init_readonly_uuid_based_no_input_with_output_cmd_context(&context,
+	    &r->request_details, errno_buf, outbuf, outbuf_size,
+	    read_block_from_mtd_on_find);
+	/* The read command is specifically not considered mutating
+	 * so we don't mark it as such. It should give a possibility
+	 * to read multiple pages at once.
+	 */
+	return find_nand_device_and_dispatch_cb(
+	    r, &context, on_find_dispatch_no_input_with_output_cb);
+l_exit:
+	return rc;
+}
+
 #define PARSER_KEY_MATCH(__key, __name) (strcmp(__key, __name) == 0)
 
 #define TRY_MATCH_CMD_KEY(__cmdp, __key_value, __name, __key)                  \
@@ -912,6 +1049,10 @@ static bool parse_cmd_in_path(const char *path, enum imnand_protocol_cmd *cmdp)
 	    cmdp, IMNAND_PROTOCOL_CMD_WRITE_DEVICE_PAGE, "write_page", path);
 	TRY_MATCH_CMD_KEY(
 	    cmdp, IMNAND_PROTOCOL_CMD_READ_DEVICE_PAGE, "read_page", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_READ_DEVICE_BLOCK, "read_block", path);
+	TRY_MATCH_CMD_KEY(
+	    cmdp, IMNAND_PROTOCOL_CMD_WRITE_DEVICE_BLOCK, "write_block", path);
 	return false;
 }
 
@@ -974,6 +1115,18 @@ static struct cmd_parser cmds[__IMNAND_PROTOCOL_LAST_INDEX] = {
 	    imnand_protocol_cmd_authenticated_with_bus_locator_and_slot_id_and_item_id,
 	.output_content_type = HTTP_OUTPUT_CONTENT_TYPE_RAW_DATA,
 	.cmd = read_device_page_cmd},
+
+    /* IMNAND_PROTOCOL_CMD_WRITE_DEVICE_BLOCK */
+    {.parse =
+	    imnand_protocol_cmd_authenticated_with_bus_locator_and_slot_id_and_item_id,
+	.output_content_type = HTTP_OUTPUT_CONTENT_TYPE_EMPTY,
+	.cmd = write_device_block_cmd},
+
+    /* IMNAND_PROTOCOL_CMD_READ_DEVICE_BLOCK */
+    {.parse =
+	    imnand_protocol_cmd_authenticated_with_bus_locator_and_slot_id_and_item_id,
+	.output_content_type = HTTP_OUTPUT_CONTENT_TYPE_RAW_DATA,
+	.cmd = read_device_block_cmd},
 };
 
 static http_res_code_t parse_path(request_t *r)
