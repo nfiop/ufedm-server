@@ -63,9 +63,11 @@ errno_t nand_device_base_init(
 	 */
 
 	/* General geometry details */
-	device->pages_count = desc->pages_count;
-	device->eraseblocks_count = desc->eraseblocks_count;
-	device->page_oob_size = desc->page_oob_size;
+	device->total_pages_count = desc->pages_count;
+	device->geometry.blocks_cnt = desc->eraseblocks_count;
+	device->geometry.page_data_size = desc->page_data_size;
+	device->geometry.page_oob_size = desc->page_oob_size;
+	device->geometry.pages_per_block = desc->pages_per_block;
 
 	/* Geometry details, OOB included */
 	device->total_page_size = desc->page_data_size + desc->page_oob_size;
@@ -78,7 +80,6 @@ errno_t nand_device_base_init(
 	/* Geometry details, OOB NOT included */
 	device->eraseblock_data_size =
 	    desc->page_data_size * desc->pages_per_block;
-	device->page_data_size = desc->page_data_size;
 	device->total_data_size = (uint64_t)desc->page_data_size *
 				  (uint64_t)desc->pages_per_block *
 				  (uint64_t)desc->eraseblocks_count;
@@ -147,13 +148,14 @@ void nand_device_encode_to_qcbor_map(QCBOREncodeContext *ctx,
 	QCBOREncode_AddTextToMapSZ(ctx, "vendor_name", name_text);
 
 	QCBOREncode_AddInt64ToMapSZ(ctx, "slot_idx", slot_idx);
-	QCBOREncode_AddInt64ToMapSZ(ctx, "pages_count", device->pages_count);
 	QCBOREncode_AddInt64ToMapSZ(
-	    ctx, "eraseblocks_count", device->eraseblocks_count);
+	    ctx, "total_pages_count", device->total_pages_count);
+	QCBOREncode_AddInt64ToMapSZ(
+	    ctx, "eraseblocks_count", device->geometry.blocks_cnt);
 	QCBOREncode_AddInt64ToMapSZ(ctx, "page_data_size",
-	    device->total_page_size - device->page_oob_size);
+	    device->total_page_size - device->geometry.page_oob_size);
 	QCBOREncode_AddInt64ToMapSZ(
-	    ctx, "page_oob_size", device->page_oob_size);
+	    ctx, "page_oob_size", device->geometry.page_oob_size);
 	QCBOREncode_AddInt64ToMapSZ(
 	    ctx, "total_data_size", device->total_data_size);
 

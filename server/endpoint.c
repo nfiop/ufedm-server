@@ -558,6 +558,9 @@ static errno_t load_mtd_on_find(struct nand_device *device,
 	UsefulBufC encoded;
 	QCBORError err;
 
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    !device->conf.owned, context->hdr.errno_buf, EPERM, l_exit);
+
 	/* Generate UUIDv4 for cookie and copy its string to the output buffer
 	 */
 	rc = uuid_generate_new_v4(&new_cookie);
@@ -709,7 +712,8 @@ static errno_t erase_all_mtd_blocks_on_find(struct nand_device *device,
 {
 	errno_t rc;
 	UNUSED(context);
-	GLOBAL_PLATFRM_IO_DISPATCH(rc, erase_all_blocks, device);
+	GLOBAL_PLATFRM_IO_DISPATCH(
+	    rc, erase_all_blocks, device, context->hdr.errno_buf);
 	return rc;
 }
 
@@ -736,7 +740,8 @@ static errno_t erase_mtd_block_on_find(struct nand_device *device,
 {
 	errno_t rc;
 	idx_t block = context->hdr.details->index;
-	GLOBAL_PLATFRM_IO_DISPATCH(rc, erase_block, device, block);
+	GLOBAL_PLATFRM_IO_DISPATCH(
+	    rc, erase_block, device, block, context->hdr.errno_buf);
 	return rc;
 }
 
@@ -776,7 +781,12 @@ static errno_t write_page_to_mtd_on_find(struct nand_device *device,
 	page = context->hdr.details->index;
 	buf = (uint8_t *)context->body->buf;
 	len = context->body->len;
-	GLOBAL_PLATFRM_IO_DISPATCH(rc, write_page, device, page, buf, len);
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    len == device->geometry.page_data_size, context->hdr.errno_buf,
+	    EINVAL, l_exit);
+
+	GLOBAL_PLATFRM_IO_DISPATCH(
+	    rc, write_page, device, page, buf, len, context->hdr.errno_buf);
 l_exit:
 	return rc;
 }
@@ -818,12 +828,13 @@ static errno_t read_page_from_mtd_on_find(const struct nand_device *device,
 	 * as the whole idea behind ufedm is to handle them transparently
 	 * for the user so the output data is usable and continuous.
 	 */
-	len = device->page_data_size;
+	len = device->geometry.page_data_size;
 	buf = malloc(len);
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
 	    buf != NULL, context->hdr.errno_buf, ENOMEM, l_exit);
 
-	GLOBAL_PLATFRM_IO_DISPATCH(rc, read_page, device, page, buf, len);
+	GLOBAL_PLATFRM_IO_DISPATCH(
+	    rc, read_page, device, page, buf, len, context->hdr.errno_buf);
 	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO_AND_MESSAGE(
 	    rc, context->hdr.errno_buf, free_buf);
 
@@ -1044,7 +1055,7 @@ static void decline_job_with_cbor_error_response(job_t *job,
 	UsefulBufC reason_text;
 	UsefulBufC encoded;
 	QCBORError err;
-	assert(res_code != HTTP2_RES_CODE_OK);
+	VERIFY(res_code != HTTP2_RES_CODE_OK);
 
 	QCBOREncode_Init(&ctx, storage);
 	QCBOREncode_OpenMap(&ctx);
@@ -1127,8 +1138,8 @@ void do_endpoint_work(uv_work_t *work)
 		out_buffer = NULL;
 		outbuf_size = 0;
 	} else {
-		ASSERT(out_buffer != NULL);
-		ASSERT(outbuf_size != 0);
+		VERIFY(out_buffer != NULL);
+		VERIFY(outbuf_size != 0);
 	}
 
 	mark_job_completed(job, out_buffer, outbuf_size, HTTP2_RES_CODE_OK,

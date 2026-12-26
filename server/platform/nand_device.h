@@ -92,9 +92,8 @@ struct nand_device {
 	char *vendor_name;
 
 	/* General geometry details */
-	size_t pages_count;
-	size_t eraseblocks_count;
-	size_t page_oob_size;
+	struct nand_device_geometry geometry;
+	size_t total_pages_count;
 
 	/* Geometry details, OOB included */
 	size_t total_page_size;
@@ -103,7 +102,6 @@ struct nand_device {
 
 	/* Geometry details, OOB NOT included */
 	size_t eraseblock_data_size;
-	size_t page_data_size;
 	uint64_t total_data_size;
 
 	nand_device_intf_bus_type_t bus_type;
@@ -115,6 +113,9 @@ struct nand_device {
 	 * might put their internal buffer pointer here, etc).
 	 * Private data structure is always allocated on the heap, so
 	 * we must free() it.
+	 * It is also protected normally by the device_lock of the bus slot
+	 * like the rest of the nand_device structure, so we don't need a
+	 * ref-count to hold it safely during I/O.
 	 */
 	void *priv;
 	void (*destroy_priv)(void *priv);

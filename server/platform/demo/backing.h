@@ -33,6 +33,8 @@ struct emulated_nand_device_backing {
 	/* Backing file, conforms to a certain format */
 	int backing_fd;
 
+	struct nand_device_geometry parent_dev_geometry;
+
 	struct proxy_device_state proxy_state;
 };
 

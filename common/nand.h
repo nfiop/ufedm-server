@@ -18,6 +18,14 @@ struct nand_device_geometry {
 	size_param_t blocks_cnt;
 };
 
+#define NAND_PAGE_GEOMETRY_TOTAL_PAGE_SIZE(__geometryp)                        \
+	((__geometryp)->page_data_size + (__geometryp)->page_oob_size)
+#define NAND_PAGE_GEOMETRY_ERASEBLOCK_DATA_SIZE(__geometryp)                   \
+	((__geometryp)->pages_per_block * (__geometryp)->page_data_size)
+#define NAND_PAGE_GEOMETRY_ERASEBLOCK_TOTAL_SIZE(__geometryp)                  \
+	((__geometryp)->pages_per_block *                                      \
+	    NAND_PAGE_GEOMETRY_TOTAL_PAGE_SIZE(__geometryp))
+
 typedef uint8_t nand_bus_type_t;
 enum {
 	NAND_BUS_TYPE_EMULATED = 0,

@@ -33,12 +33,14 @@
 /* Strictly used as a vtable for server handling of commands */
 struct platform_io_ops {
 	errno_t (*write_page)(const struct nand_device *device, idx_t page_idx,
-	    const uint8_t *buf, size_t len);
+	    const uint8_t *buf, size_t len,
+	    struct errno_message_buf *errno_buf);
 	errno_t (*read_page)(const struct nand_device *device, idx_t page_idx,
-	    uint8_t *buf, size_t maxlen);
-	errno_t (*erase_block)(
-	    struct nand_device *device, idx_t eraseblock_idx);
-	errno_t (*erase_all_blocks)(struct nand_device *device);
+	    uint8_t *buf, size_t maxlen, struct errno_message_buf *errno_buf);
+	errno_t (*erase_block)(struct nand_device *device, idx_t eraseblock_idx,
+	    struct errno_message_buf *errno_buf);
+	errno_t (*erase_all_blocks)(
+	    struct nand_device *device, struct errno_message_buf *errno_buf);
 };
 
 struct platform {
