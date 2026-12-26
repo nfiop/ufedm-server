@@ -918,6 +918,7 @@ static errno_t write_block_to_mtd_on_find(struct nand_device *device,
 		cur += device->geometry.page_data_size;
 	}
 
+	return 0;
 l_exit:
 	return rc;
 }
