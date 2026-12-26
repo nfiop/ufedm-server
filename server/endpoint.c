@@ -774,11 +774,15 @@ static errno_t write_page_to_mtd_on_find(struct nand_device *device,
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
 	    device->conf.owned, context->hdr.errno_buf, EINVAL, l_exit);
 
+	page = context->hdr.details->index;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    page < device->total_pages_count, context->hdr.errno_buf, EINVAL,
+	    l_exit);
+
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
 	    uuid_v4_equals(&context->hdr.details->cookie, &device->conf.cookie),
 	    context->hdr.errno_buf, EPERM, l_exit);
 
-	page = context->hdr.details->index;
 	buf = (uint8_t *)context->body->buf;
 	len = context->body->len;
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
@@ -814,12 +818,17 @@ static errno_t read_page_from_mtd_on_find(const struct nand_device *device,
     struct readonly_no_input_with_output_cmd_context *context)
 {
 	errno_t rc;
-	idx_t page = context->hdr.details->index;
+	idx_t page;
 	size_t len;
 	uint8_t *buf;
 
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
 	    device->conf.owned, context->hdr.errno_buf, EIO, l_exit);
+
+	page = context->hdr.details->index;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    page < device->total_pages_count, context->hdr.errno_buf, EINVAL,
+	    l_exit);
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
 	    uuid_v4_equals(&context->hdr.details->cookie, &device->conf.cookie),
 	    context->hdr.errno_buf, EPERM, l_exit);
