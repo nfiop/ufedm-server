@@ -958,6 +958,9 @@ static bool accept_client(uv_stream_t *server)
 		return true;
 	}
 
+	if (c->conn_type == CLIENT_CONN_TYPE_TCP)
+		uv_tcp_nodelay(&c->tcp, 1);
+
 	if (s_num_clients > MAX_CLIENTS) {
 		LOG_ERROR("Too many clients (%d), refusing connection\n",
 		    MAX_CLIENTS);
