@@ -616,41 +616,51 @@ l_exit:
 static errno_t load_mtd_cmd(request_t *r, char8_t **outbuf, size_t *outbuf_size,
     struct errno_message_buf *errno_buf)
 {
+	errno_t rc;
 	struct uuid_based_with_input_with_output_cmd_context context;
 
-	if (r->body.len == 0)
-		return -EINVAL;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len != 0, errno_buf, EINVAL, l_exit);
 
 	init_uuid_based_with_input_with_output_cmd_context(&context,
 	    &r->request_details, errno_buf, &r->body, outbuf, outbuf_size,
 	    load_mtd_on_find);
 	return find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_with_input_with_output_cb);
+l_exit:
+	return rc;
 }
 
 static errno_t unload_mtd_on_find(struct nand_device *device,
     struct uuid_based_no_input_no_output_cmd_context *context)
 {
+	errno_t rc;
 	UNUSED(context);
-	if (!device->conf.owned)
-		return -EINVAL;
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    device->conf.owned, context->hdr.errno_buf, EINVAL, l_exit);
 	nand_device_unload_proxy_configuration_locked(device);
 	return 0;
+l_exit:
+	return rc;
 }
 
 static errno_t unload_mtd_cmd(request_t *r, char8_t **outbuf,
     size_t *outbuf_size, struct errno_message_buf *errno_buf)
 {
+	errno_t rc;
 	struct uuid_based_no_input_no_output_cmd_context context;
 	ENDPOINT_HAS_NO_OUTPUT(outbuf, outbuf_size);
 
-	if (r->body.len != 0)
-		return HTTP2_RES_CODE_BAD_REQUEST;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len == 0, errno_buf, EINVAL, l_exit);
 
 	init_uuid_based_no_input_no_output_cmd_context(
 	    &context, &r->request_details, errno_buf, unload_mtd_on_find);
 	return find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_no_input_no_output_cb);
+l_exit:
+	return rc;
 }
 
 static errno_t reload_mtd_on_find(struct nand_device *device,
@@ -679,16 +689,19 @@ static errno_t reload_mtd_on_find(struct nand_device *device,
 static errno_t reload_mtd_cmd(request_t *r, char8_t **outbuf,
     size_t *outbuf_size, struct errno_message_buf *errno_buf)
 {
+	errno_t rc;
 	struct uuid_based_with_input_with_output_cmd_context context;
 
-	if (r->body.len == 0)
-		return HTTP2_RES_CODE_BAD_REQUEST;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len != 0, errno_buf, EINVAL, l_exit);
 
 	init_uuid_based_with_input_with_output_cmd_context(&context,
 	    &r->request_details, errno_buf, &r->body, outbuf, outbuf_size,
 	    reload_mtd_on_find);
 	return find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_with_input_with_output_cb);
+l_exit:
+	return rc;
 }
 
 static errno_t erase_all_mtd_blocks_on_find(struct nand_device *device,
@@ -703,16 +716,19 @@ static errno_t erase_all_mtd_blocks_on_find(struct nand_device *device,
 static errno_t erase_device_all_blocks_cmd(request_t *r, char8_t **outbuf,
     size_t *outbuf_size, struct errno_message_buf *errno_buf)
 {
+	errno_t rc;
 	struct uuid_based_no_input_no_output_cmd_context context;
 	ENDPOINT_HAS_NO_OUTPUT(outbuf, outbuf_size);
 
-	if (r->body.len != 0)
-		return HTTP2_RES_CODE_BAD_REQUEST;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len == 0, errno_buf, EINVAL, l_exit);
 
 	init_uuid_based_no_input_no_output_cmd_context(&context,
 	    &r->request_details, errno_buf, erase_all_mtd_blocks_on_find);
 	return find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_no_input_no_output_cb);
+l_exit:
+	return rc;
 }
 
 static errno_t erase_mtd_block_on_find(struct nand_device *device,
@@ -727,16 +743,19 @@ static errno_t erase_mtd_block_on_find(struct nand_device *device,
 static errno_t erase_device_block_cmd(request_t *r, char8_t **outbuf,
     size_t *outbuf_size, struct errno_message_buf *errno_buf)
 {
+	errno_t rc;
 	struct uuid_based_no_input_no_output_cmd_context context;
 	ENDPOINT_HAS_NO_OUTPUT(outbuf, outbuf_size);
 
-	if (r->body.len != 0)
-		return -EINVAL;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len == 0, errno_buf, EINVAL, l_exit);
 
 	init_uuid_based_no_input_no_output_cmd_context(
 	    &context, &r->request_details, errno_buf, erase_mtd_block_on_find);
 	return find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_no_input_no_output_cb);
+l_exit:
+	return rc;
 }
 
 static errno_t write_page_to_mtd_on_find(struct nand_device *device,
@@ -747,36 +766,38 @@ static errno_t write_page_to_mtd_on_find(struct nand_device *device,
 	uint8_t *buf;
 	size_t len;
 
-	// FIXME: Convert to errno macro
-	if (!device->conf.owned)
-		return -EIO;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    device->conf.owned, context->hdr.errno_buf, EINVAL, l_exit);
 
-	// FIXME: Convert to errno macro
-	if (!uuid_v4_equals(
-		&context->hdr.details->cookie, &device->conf.cookie))
-		return -EPERM;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    uuid_v4_equals(&context->hdr.details->cookie, &device->conf.cookie),
+	    context->hdr.errno_buf, EPERM, l_exit);
 
 	page = context->hdr.details->index;
 	buf = (uint8_t *)context->body->buf;
 	len = context->body->len;
 	GLOBAL_PLATFRM_IO_DISPATCH(rc, write_page, device, page, buf, len);
+l_exit:
 	return rc;
 }
 
 static errno_t write_device_page_cmd(request_t *r, char8_t **outbuf,
     size_t *outbuf_size, struct errno_message_buf *errno_buf)
 {
+	errno_t rc;
 	struct uuid_based_with_input_no_output_cmd_context context;
 	ENDPOINT_HAS_NO_OUTPUT(outbuf, outbuf_size);
 
-	if (r->body.len == 0)
-		return -EINVAL;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len != 0, errno_buf, EINVAL, l_exit);
 
 	init_uuid_based_with_input_no_output_cmd_context(&context,
 	    &r->request_details, errno_buf, &r->body,
 	    write_page_to_mtd_on_find);
 	return find_nand_device_and_dispatch_mutating_cb(
 	    r, &context, on_find_dispatch_with_input_no_output_cb);
+l_exit:
+	return rc;
 }
 
 static errno_t read_page_from_mtd_on_find(const struct nand_device *device,
@@ -819,10 +840,11 @@ l_exit:
 static errno_t read_device_page_cmd(request_t *r, char8_t **outbuf,
     size_t *outbuf_size, struct errno_message_buf *errno_buf)
 {
+	errno_t rc;
 	struct readonly_no_input_with_output_cmd_context context;
 
-	if (r->body.len != 0)
-		return -EINVAL;
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    r->body.len == 0, errno_buf, EINVAL, l_exit);
 
 	init_readonly_uuid_based_no_input_with_output_cmd_context(&context,
 	    &r->request_details, errno_buf, outbuf, outbuf_size,
@@ -833,6 +855,8 @@ static errno_t read_device_page_cmd(request_t *r, char8_t **outbuf,
 	 */
 	return find_nand_device_and_dispatch_cb(
 	    r, &context, on_find_dispatch_no_input_with_output_cb);
+l_exit:
+	return rc;
 }
 
 #define PARSER_KEY_MATCH(__key, __name) (strcmp(__key, __name) == 0)
