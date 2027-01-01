@@ -20,7 +20,8 @@
 
 static int file_preallocate(int fd, uint64_t size)
 {
-	return posix_fallocate(fd, 0, size);
+	/* POSIX fallocate returns a positive number for error or 0 */
+	return -posix_fallocate(fd, 0, size);
 }
 
 #else
