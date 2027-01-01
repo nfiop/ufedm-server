@@ -108,6 +108,9 @@ errno_t verify_nand_device_geometry(const struct nand_device_geometry *geometry)
 	if ((geometry->page_data_size == 0) || (geometry->page_oob_size == 0))
 		return -EINVAL;
 
+	if ((geometry->pages_per_block == 0) || (geometry->blocks_cnt == 0))
+		return -EINVAL;
+
 	if ((geometry->page_data_size > 16384) ||
 	    (geometry->page_oob_size > geometry->page_data_size))
 		return -EINVAL;
