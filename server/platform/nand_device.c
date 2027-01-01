@@ -98,23 +98,27 @@ l_exit:
 	return rc;
 }
 
+static inline bool is_power_of_2_unsigned_int(unsigned int n)
+{
+	return n != 0 && (n & (n - 1)) == 0;
+}
+
 errno_t verify_nand_device_geometry(const struct nand_device_geometry *geometry)
 {
+	if ((geometry->page_data_size == 0) || (geometry->page_oob_size == 0))
+		return -EINVAL;
+
+	if ((geometry->page_data_size > 16384) ||
+	    (geometry->page_oob_size > geometry->page_data_size))
+		return -EINVAL;
+
 	/* This is a "strict" requirement. Any NAND chip I've seen or
 	 * searched for had either 512 bytes per page (old NAND chips) or a
 	 * multiply of it (2048, 4096, etc).
 	 */
-	if ((geometry->page_data_size % 512) != 0)
+	if ((geometry->page_data_size % 512) != 0 ||
+	    !is_power_of_2_unsigned_int(geometry->page_data_size))
 		return -EINVAL;
-
-	/* I've never seen a page with data size which is not 512 and is not a
-	 * multiply of 2 - Notable examples are 2048 and 4096 bytes of data per
-	 * page.
-	 */
-	if (geometry->page_data_size != 512 &&
-	    (((geometry->page_data_size / 512) % 2) != 0)) {
-		return -EINVAL;
-	}
 
 	if (multiplication_size_t_would_overflow(
 		geometry->pages_per_block, geometry->blocks_cnt))
