@@ -100,12 +100,21 @@ l_exit:
 
 errno_t verify_nand_device_geometry(const struct nand_device_geometry *geometry)
 {
-	/* This is the only "strict" requirement. Any NAND chip I've seen or
+	/* This is a "strict" requirement. Any NAND chip I've seen or
 	 * searched for had either 512 bytes per page (old NAND chips) or a
 	 * multiply of it (2048, 4096, etc).
 	 */
 	if ((geometry->page_data_size % 512) != 0)
 		return -EINVAL;
+
+	/* I've never seen a page with data size which is not 512 and is not a
+	 * multiply of 2 - Notable examples are 2048 and 4096 bytes of data per
+	 * page.
+	 */
+	if (geometry->page_data_size != 512 &&
+	    (((geometry->page_data_size / 512) % 2) != 0)) {
+		return -EINVAL;
+	}
 
 	if (multiplication_size_t_would_overflow(
 		geometry->pages_per_block, geometry->blocks_cnt))
