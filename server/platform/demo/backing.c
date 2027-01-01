@@ -44,6 +44,12 @@ static int file_preallocate(int fd, uint64_t size)
 		return -EIO;
 	}
 
+	FILE_END_OF_FILE_INFO eof = {0};
+	eof.EndOfFile.QuadPart = size;
+	if (!SetFileInformationByHandle(
+		h, FileEndOfFileInfo, &eof, sizeof(eof)))
+		return -EIO;
+
 	return 0;
 }
 
