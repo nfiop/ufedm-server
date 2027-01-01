@@ -174,9 +174,8 @@ int demo_backing_file_open(const char *backing_file_path,
 
 		new_file = true;
 
-		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
-		    !(file_preallocate(fd, nand_data_and_oob_total_size) < 0),
-		    errno, close_fd);
+		rc = file_preallocate(fd, nand_data_and_oob_total_size);
+		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(!(rc < 0), -rc, close_fd);
 	}
 
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
