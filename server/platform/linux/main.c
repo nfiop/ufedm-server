@@ -74,19 +74,6 @@ static errno_t check_ufedm_inserted_in_dynamic_mode()
 	return 0;
 }
 
-static errno_t check_ufedm_inserted_in_static_mode()
-{
-	/* The ufedm_proxy0 device node is guaranteed to exist in static mode,
-	 * because there must be simply at least one device being attached.
-	 */
-	if (!is_path_existing_and_accessible("/dev/ufedm_proxy0")) {
-		LOG_INFO("/dev/ufedm_proxy0 is not accessible.\n");
-		return -ENODEV;
-	}
-
-	return 0;
-}
-
 static bool is_proxy_device_name(const char *name)
 {
 	size_t prefix_len = strlen(PROXY_DEVICE_NAME_PREFIX);
@@ -172,7 +159,6 @@ l_exit:
 
 errno_t linux_platform_main(const struct server_context *context)
 {
-	bool static_mode;
 	errno_t rc;
 
 	UNUSED(context);
@@ -187,21 +173,11 @@ errno_t linux_platform_main(const struct server_context *context)
 		return rc;
 	}
 
-	static_mode = false;
-
 	rc = check_ufedm_inserted_in_dynamic_mode();
-	if (rc < 0) {
-		rc = check_ufedm_inserted_in_static_mode();
-		CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
-		static_mode = true;
-	}
-
-	/* The auxiliary channel only exists in dynamic mode */
-	if (!static_mode) {
-		rc = start_aux_channel();
-		CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
-	}
+	rc = start_aux_channel();
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
 
 	return 0;
 }
