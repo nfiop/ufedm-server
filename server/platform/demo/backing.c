@@ -17,10 +17,34 @@
 
 #ifndef _WIN32
 #include <sys/mman.h>
+
+static int file_preallocate(int fd, uint64_t size)
+{
+	return posix_fallocate(fd, 0, size);
+}
+
 #else
 #include <windows.h>
 
 #include "common/win32_posix_errno.h"
+
+static int file_preallocate(int fd, uint64_t size)
+{
+	HANDLE h = (HANDLE)_get_osfhandle(fd);
+
+	if (h == INVALID_HANDLE_VALUE)
+		return -EINVAL;
+
+	FILE_ALLOCATION_INFO info = {0};
+	info.AllocationSize.QuadPart = size;
+
+	if (!SetFileInformationByHandle(
+		h, FileAllocationInfo, &info, sizeof(info))) {
+		return -EIO;
+	}
+
+	return 0;
+}
 
 #endif
 
@@ -144,8 +168,8 @@ int demo_backing_file_open(const char *backing_file_path,
 		new_file = true;
 
 		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
-		    !(ftruncate(fd, nand_data_and_oob_total_size) < 0), errno,
-		    close_fd);
+		    !(file_preallocate(fd, nand_data_and_oob_total_size) < 0),
+		    errno, close_fd);
 	}
 
 	CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
