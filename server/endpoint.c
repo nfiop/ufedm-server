@@ -91,16 +91,14 @@ static int imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid(
 	}
 
 	if (parameter_idx == 1) {
-		if (parse_decimal_u64(parameter, &r->slot_idx) < 0)
+		if (parse_decimal_u64(parameter, &r->bus_id_locator.bus_num) <
+		    0)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
 
 	if (parameter_idx == 2) {
-		if (parse_decimal_u64(parameter, &r->bus_id_locator.bus_num) <
-		    0)
-			return -1;
-		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
+		if (parse_decimal_u64(parameter, &r->slot_idx) < 0)
 			return -1;
 		return REMAINING_PARAMETERS(params_count, parameter_idx);
 	}
