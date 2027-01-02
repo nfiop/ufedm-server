@@ -225,15 +225,16 @@ errno_t platform_attach_nand_bus(struct platform *platform,
 
 	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
 
-	hashmap_ret = (void *)hashmap_set(platform->bus_adapters, &bus);
-	if (!hashmap_ret && hashmap_oom(platform->bus_adapters)) {
-		rc = -ENOMEM;
-	} else if (hashmap_ret) {
+	hashmap_ret = (void *)hashmap_get(platform->bus_adapters, &bus);
+	if (hashmap_ret) {
 		rc = -EEXIST;
-	} else {
-		rc = 0;
+		goto unlock;
 	}
 
+	hashmap_ret = (void *)hashmap_set(platform->bus_adapters, &bus);
+	rc = hashmap_oom(platform->bus_adapters) ? -ENOMEM : 0;
+
+unlock:
 	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 
 	/* We were not able to enlist this object on the hashmap, hence we must
