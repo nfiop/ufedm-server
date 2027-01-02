@@ -362,11 +362,19 @@ l_exit:
 
 errno_t parse_ini_context(struct ini_context *context)
 {
-	errno_t rc;
-	if (ini_parse(context->path, ini_key_value_handler, context) < 0) {
-		rc = context->rc;
-	} else {
-		rc = 0;
+	int ret = ini_parse(context->path, ini_key_value_handler, context);
+	if (ret == 0)
+		return 0;
+
+	/* A bad line which never got to our handler */
+	if (ret > 0 && context->rc == 0) {
+		context->rc = -EINVAL;
+		context->failed_lineno = ret;
 	}
-	return rc;
+
+	/* -1 if the file can't be opened, -2 if out of memory */
+	if (ret < 0)
+		context->rc = ret == -1 ? -ENOENT : -ENOMEM;
+
+	return context->rc;
 }
