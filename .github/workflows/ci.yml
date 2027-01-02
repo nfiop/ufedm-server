@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+
+jobs:
+  linux:
+    name: Build and test on Linux
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake git python3 \
+            python3-cbor2 python3-pycurl
+
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      # The checkout belongs to another user, and build.sh uses git
+      - run: git config --global --add safe.directory '*'
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Test
+        run: ./tests/run-tests.py
+
+  windows:
+    name: Build for Windows
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates cmake curl git make xz-utils
+
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - run: git config --global --add safe.directory '*'
+
+      - name: Build
+        run: ./build.sh --zig-custom-os win32

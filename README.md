@@ -134,6 +134,18 @@ Use `-u` for another server, for example `-u unix:/tmp/ufedm-server.sock`, and `
 ./tests/ufedm-client.py -e "load config.json" -e "erase 0 16" -e "write block dump.bin"
 ```
 
+## **Tests**
+
+`tests/run-tests.py` starts the server with a small emulated NAND device, and tests it with the scripts in `tests` and with direct requests. It needs the same Python modules as the client, no root and no hardware:
+
+```
+./build.sh
+./tests/run-tests.py          # all tests
+./tests/run-tests.py client   # only tests with this in their name
+```
+
+Each test has its own server on a free port. Only one server can run at a time, so stop yours first. The same tests run on GitHub for every push.
+
 ## **Development Status**
 
 The OS Connector is part of the broader ImNAND project and is under active development.
