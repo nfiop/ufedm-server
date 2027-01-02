@@ -52,9 +52,9 @@ struct options g_opts = {
     .verbose = 0,
 };
 
-static int initialize_platform()
+static errno_t initialize_platform()
 {
-	int rc;
+	errno_t rc;
 
 	if (s_context.platform_mode != SERVER_PLATFORM_MODE_DEMO) {
 		rc = non_demo_main(&s_context);
@@ -151,7 +151,9 @@ int main(int argc, char **argv)
 	/* Initialize platform I/O ops vtable and platform-specific structures
 	 */
 	rc = initialize_platform();
-	if (rc != EXIT_SUCCESS) {
+	if (rc < 0) {
+		LOG_ERROR(
+		    "Failed to initialize the platform: %s\n", strerror(-rc));
 		goto free_locators_map;
 	}
 
