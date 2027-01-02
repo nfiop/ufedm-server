@@ -237,15 +237,21 @@ static int demo_page_read_raw(void *emulated_udata, uint64_t eraseblock_idx,
 	return 0;
 }
 
-void destroy_demo_nand_device_private_data(void *priv)
+static void demo_backing_close(struct emulated_nand_device_backing *backing)
 {
-	struct emulated_nand_device_backing *backing = priv;
-
 	if (backing->backing_fd != -1) {
 		demo_backing_file_close(backing);
 	} else {
 		demo_backing_heap_close(backing);
 	}
+}
+
+void destroy_demo_nand_device_private_data(void *priv)
+{
+	struct emulated_nand_device_backing *backing = priv;
+
+	proxy_device_close(&backing->proxy_state);
+	demo_backing_close(backing);
 }
 
 static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
@@ -290,7 +296,7 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	    geometry->page_data_size, geometry->page_oob_size,
 	    &priv->proxy_state, on_demo_proxy_page_pipeline_write_done,
 	    demo_page_read_raw, priv);
-	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_priv);
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, close_backing);
 
 	/* We keep a copy of the geometry in the private data - and because
 	 * the attachment of the device verifies this geometry, we are OK by
@@ -305,8 +311,9 @@ static errno_t create_demo_nand_device(nand_bus_locator_t *locator, char *name,
 	    destroy_demo_nand_device_private_data, &priv->proxy_state);
 
 	return rc;
-destroy_priv:
-	destroy_demo_nand_device_private_data(priv);
+close_backing:
+	/* The proxy device isn't open, so don't close it */
+	demo_backing_close(priv);
 free_priv:
 	free(priv);
 l_exit:
