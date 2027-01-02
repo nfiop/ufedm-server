@@ -117,9 +117,37 @@ The initial design does not include an authentication mechanism.
 
 Do not expose an unauthenticated connector directly to the public Internet. Remote deployments should use appropriate network isolation, firewall rules, and transport encryption.
 
+## **Building**
+
+Both builds run on Linux and need CMake 3.20 or newer. `build.sh` also downloads some of the libraries, so it needs an internet connection. The package names below are for Ubuntu and Debian.
+
+### **For Linux**
+
+```
+sudo apt install build-essential ca-certificates cmake git
+./build.sh
+```
+
+The result is `build/<arch>-linux-<kernel version>/ImNANDConnector`.
+
+### **For Windows**
+
+```
+sudo apt install binutils ca-certificates cmake curl git make xz-utils
+./build.sh --zig-custom-os win32
+```
+
+The compiler is Zig, which `build.sh` downloads by itself. `binutils` is needed even so, because CMake uses its `ar` program when linking for Windows.
+
+The result is `build/<arch>-windows-gnu/ImNANDConnector.exe`.
+
 ## **Command line client**
 
-`tests/ufedm-client.py` is a small interactive client, useful for testing. It needs Python 3 with `pycurl` and `cbor2`.
+`tests/ufedm-client.py` is a small interactive client, useful for testing. It needs Python 3 with `pycurl` and `cbor2`. On Ubuntu and Debian:
+
+```
+sudo apt install python3 python3-pycurl python3-cbor2
+```
 
 ```
 $ ./tests/ufedm-client.py
