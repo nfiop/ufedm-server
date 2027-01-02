@@ -169,7 +169,8 @@ int demo_backing_file_open(const char *backing_file_path,
 		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(
 		    errno == ENOENT, errno, l_exit);
 
-		fd = open(backing_file_path, O_RDWR | O_CREAT, 0600);
+		/* Remove the file on failure only if it's really ours */
+		fd = open(backing_file_path, O_RDWR | O_CREAT | O_EXCL, 0600);
 		CHECK_CONDITION_OR_EXIT_WITH_ERRNO(fd >= 0, errno, l_exit);
 
 		new_file = true;
@@ -212,13 +213,17 @@ int demo_backing_file_open(const char *backing_file_path,
 	addr = backing->buffer;
 #endif
 
+	/* unmap_file() needs these */
+	backing->buffer = addr;
+	backing->buf_total_size = nand_data_and_oob_total_size;
+
 	if (new_file) {
 		memset(addr, 0xFF, nand_data_and_oob_total_size);
 #ifndef _WIN32 /* POSIX msync is available */
 		rc = msync(addr, nand_data_and_oob_total_size, MS_SYNC);
 		if (rc < 0) {
-			unmap_file(backing);
 			rc = -errno;
+			unmap_file(backing);
 			goto free_eraseblocks;
 		}
 #else
@@ -227,14 +232,19 @@ int demo_backing_file_open(const char *backing_file_path,
 	}
 
 	backing->backing_fd = fd;
-	backing->buffer = addr;
-	backing->buf_total_size = nand_data_and_oob_total_size;
 
 	return 0;
 free_eraseblocks:
 	free(backing->blocks);
 close_fd:
 	close(fd);
+
+	/* Don't leave a new file which is empty or wasn't filled with 0xFF,
+	 * because the next time we would use it as an existing NAND device.
+	 * Windows can't remove an open file, so do this after closing it.
+	 */
+	if (new_file)
+		unlink(backing_file_path);
 l_exit:
 	return rc;
 }

@@ -415,6 +415,26 @@ def test_block_scripts(t):
           "the blocks weren't erased")
 
 
+def test_failed_start(t):
+    """A demo file is removed only if the failed start created it."""
+    t.stop()
+    ini = (t.directory / "server.ini").read_text()
+    for name, exists in (("new.bin", False), (t.backing.name, True)):
+        path = t.directory / name
+        before = path.read_bytes() if exists else None
+        config = t.file("broken.ini", (
+            ini.replace(str(t.backing), str(path)) +
+            f"badblocks = {BLOCKS}\n").encode())
+        result = subprocess.run([t.process.args[0], "-c", config],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=10)
+        check(result.returncode == 1,
+              f"the server exited with {result.returncode}")
+        check(path.exists() == exists, f"{name}: wrong file left behind")
+        check(not exists or path.read_bytes() == before,
+              f"{name} was changed")
+
+
 def run_test(server, function):
     """Run a test with its own server, and return what went wrong."""
     with tempfile.TemporaryDirectory(prefix="ufedm-") as directory:
