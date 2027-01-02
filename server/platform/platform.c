@@ -86,7 +86,6 @@ static void nand_bus_slot_destroy(struct nand_device_bus_slot *bus_slot)
 		release_nand_bus_slot_from_device_locked(bus_slot);
 	pthread_rwlock_unlock(&bus_slot->device_lock);
 
-	bus_slot->bus = NULL;
 	pthread_rwlock_destroy(&bus_slot->device_lock);
 }
 
@@ -144,14 +143,13 @@ static errno_t generate_unique_bus_name(
 	return 0;
 }
 
-static errno_t nand_bus_slot_init(struct nand_bus *bus, idx_t slot_id,
-    struct nand_device_bus_slot **bus_slotp)
+static errno_t nand_bus_slot_init(
+    idx_t slot_id, struct nand_device_bus_slot **bus_slotp)
 {
 	struct nand_device_bus_slot *obj = zalloc_obj(obj);
 	if (!obj)
 		return -ENOMEM;
 
-	obj->bus = bus;
 	obj->slot_id = slot_id;
 	pthread_rwlock_init(&obj->device_lock, NULL);
 
@@ -180,7 +178,7 @@ static errno_t nand_bus_base_init(struct nand_bus *bus,
 	    bus->slots != NULL, ENOMEM, free_name);
 
 	for (idx = 0; idx < slots_count; idx++) {
-		rc = nand_bus_slot_init(bus, idx, &bus->slots[idx]);
+		rc = nand_bus_slot_init(idx, &bus->slots[idx]);
 		CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, free_bus_slots);
 	}
 
@@ -209,7 +207,8 @@ void platform_detach_nand_bus(
 	pthread_rwlock_wrlock(&platform->bus_adapters_lock);
 
 	hashmap_ret = (void *)hashmap_delete(platform->bus_adapters, &bus);
-	assert(hashmap_ret != NULL);
+	VERIFY(hashmap_ret != NULL);
+	nand_bus_destroy(hashmap_ret);
 
 	pthread_rwlock_unlock(&platform->bus_adapters_lock);
 }

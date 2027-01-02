@@ -20,12 +20,6 @@ struct nand_device;
 struct nand_device_bus_slot {
 	idx_t slot_id;
 
-	/* Parent adapter. Doesn't need a lock, because it's presumably
-	 * safe to change this while the platform's adapters_lock is taken
-	 * in write-mode.
-	 */
-	struct nand_bus *bus;
-
 	/* Populated device. Can be NULL, if no device is populated */
 	struct nand_device *device;
 	pthread_rwlock_t device_lock;
