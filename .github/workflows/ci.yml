@@ -49,7 +49,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates cmake curl git make xz-utils
+            binutils ca-certificates cmake curl git make xz-utils
 
       - uses: actions/checkout@v5
         with:
