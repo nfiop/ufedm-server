@@ -18,13 +18,13 @@ class HTTPClient:
         self.curl.setopt(pycurl.NOSIGNAL, 1)
         self.buffer = BytesIO()
 
-    def post(self, path):
+    def post(self, path, data=b""):
         self.buffer.seek(0)
         self.buffer.truncate(0)
 
         self.curl.setopt(pycurl.URL, self.base_url + path)
         self.curl.setopt(pycurl.POST, 1)
-        self.curl.setopt(pycurl.POSTFIELDS, b"")
+        self.curl.setopt(pycurl.POSTFIELDS, data)
         self.curl.setopt(pycurl.WRITEFUNCTION, self.buffer.write)
 
         self.curl.perform()
@@ -51,6 +51,12 @@ def main():
         help="Server URL"
     )
 
+    parser.add_argument(
+        "-c", "--config",
+        default="./libs/ufedmd/configs/linux-ecc-hamming-512mb-nand.json",
+        help="Configuration to load, if there isn't one already"
+    )
+
     args = parser.parse_args()
 
     client = HTTPClient(args.url)
@@ -64,11 +70,23 @@ def main():
         uuid_dev = device["uuid"]
 
         print(f"Device UUID: {uuid_dev}")
+
+        # Only the owner of the device can erase it. It doesn't matter which
+        # configuration is loaded.
+        if device["owned"]:
+            cookie = device["cookie"]
+        else:
+            print("Loading NAND configuration...")
+            with open(args.config, "rb") as f:
+                cookie = cbor2.loads(
+                    client.post(f"/load_mtd/0/0/0/{uuid_dev}", f.read())
+                )["cookie"]
+
         print("Requesting erase of all NAND blocks...")
 
         # Erase all blocks
         response = client.post(
-            f"/erase_all_blocks/0/0/0/{uuid_dev}/"
+            f"/erase_all_blocks/0/0/0/{uuid_dev}/{cookie}"
         )
 
         print("Erase request completed.")

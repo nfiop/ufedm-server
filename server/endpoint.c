@@ -113,49 +113,23 @@ static int imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid(
 	return 0;
 }
 
-static int
-imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id(
+static int imnand_protocol_cmd_authenticated_with_bus_locator_and_slot_id(
     struct imnand_request *r, size_t parameter_idx, const char *parameter)
 {
-	static size_t params_count = 5;
-	if (parameter_idx == 0) {
-		if (parse_decimal_u8(parameter, &r->bus_id_locator.bus_type) <
-		    0)
-			return -1;
-		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
-			return -1;
-		return REMAINING_PARAMETERS(params_count, parameter_idx);
-	}
-
-	if (parameter_idx == 1) {
-		if (parse_decimal_u64(parameter, &r->bus_id_locator.bus_num) <
-		    0)
-			return -1;
-		return REMAINING_PARAMETERS(params_count, parameter_idx);
-	}
-
-	if (parameter_idx == 2) {
-		if (parse_decimal_u64(parameter, &r->slot_idx) < 0)
-			return -1;
-		if (r->bus_id_locator.bus_type >= __NAND_BUS_TYPE_MAX)
-			return -1;
-		return REMAINING_PARAMETERS(params_count, parameter_idx);
-	}
-
-	if (parameter_idx == 3) {
-		if (string_to_uuid_v4(
-			parameter, strlen(parameter), &r->dev_uuid) < 0)
-			return -1;
-		return REMAINING_PARAMETERS(params_count, parameter_idx);
-	}
+	int remaining;
 
 	if (parameter_idx == 4) {
-		if (parse_decimal_u64(parameter, &r->index) < 0)
+		if (string_to_uuid_v4(
+			parameter, strlen(parameter), &r->cookie) < 0)
 			return -1;
-		return REMAINING_PARAMETERS(params_count, parameter_idx);
+		return 0;
 	}
 
-	return 0;
+	remaining = imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid(
+	    r, parameter_idx, parameter);
+
+	/* The cookie comes after everything else */
+	return remaining < 0 ? remaining : remaining + 1;
 }
 
 static int
@@ -705,11 +679,37 @@ l_exit:
 	return rc;
 }
 
+/* The cookie only ensures that the client has the authority to erase the device,
+ * because loading a configuration makes the client that did it the owner.
+ *
+ * The configuration itself doesn't change the semantics of erasing at all - the
+ * same blocks are erased in the same way, no matter what it contains.
+ */
+static errno_t check_erase_authority(const struct nand_device *device,
+    const struct uuid_based_context_header *hdr)
+{
+	errno_t rc;
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    device->conf.owned, hdr->errno_buf, EINVAL, l_exit);
+
+	CHECK_CONDITION_OR_EXIT_WITH_ERRNO_AND_MESSAGE(
+	    uuid_v4_equals(&hdr->details->cookie, &device->conf.cookie),
+	    hdr->errno_buf, EPERM, l_exit);
+
+	return 0;
+l_exit:
+	return rc;
+}
+
 static errno_t erase_all_mtd_blocks_on_find(struct nand_device *device,
     struct uuid_based_no_input_no_output_cmd_context *context)
 {
 	errno_t rc;
-	UNUSED(context);
+
+	rc = check_erase_authority(device, &context->hdr);
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	GLOBAL_PLATFRM_IO_DISPATCH(
 	    rc, erase_all_blocks, device, context->hdr.errno_buf);
 	return rc;
@@ -738,6 +738,10 @@ static errno_t erase_mtd_block_on_find(struct nand_device *device,
 {
 	errno_t rc;
 	idx_t block = context->hdr.details->index;
+
+	rc = check_erase_authority(device, &context->hdr);
+	CHECK_RC_NON_NEGATIVE_OR_RETURN_RC(rc);
+
 	GLOBAL_PLATFRM_IO_DISPATCH(
 	    rc, erase_block, device, block, context->hdr.errno_buf);
 	return rc;
@@ -1094,12 +1098,12 @@ static struct cmd_parser cmds[__IMNAND_PROTOCOL_LAST_INDEX] = {
 	.cmd = reload_mtd_cmd},
 
     /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_ALL_BLOCKS */
-    {.parse = imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid,
+    {.parse = imnand_protocol_cmd_authenticated_with_bus_locator_and_slot_id,
 	.output_content_type = HTTP_OUTPUT_CONTENT_TYPE_EMPTY,
 	.cmd = erase_device_all_blocks_cmd},
     /* IMNAND_PROTOCOL_CMD_ERASE_DEVICE_BLOCK */
     {.parse =
-	    imnand_protocol_cmd_with_bus_locator_and_slot_id_and_uuid_and_item_id,
+	    imnand_protocol_cmd_authenticated_with_bus_locator_and_slot_id_and_item_id,
 	.output_content_type = HTTP_OUTPUT_CONTENT_TYPE_EMPTY,
 	.cmd = erase_device_block_cmd},
 

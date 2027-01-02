@@ -203,8 +203,9 @@ def test_wrong_location(t):
         t.check_rejected(f"/load_mtd/{location}/{uuid}", status, config)
         t.check_rejected(f"/reload_mtd/{location}/{uuid}", status, config)
         t.check_rejected(f"/unload_mtd/{location}/{uuid}", status)
-        t.check_rejected(f"/erase_all_blocks/{location}/{uuid}", status)
-        t.check_rejected(f"/erase_block/{location}/{uuid}/0", status)
+        t.check_rejected(f"/erase_all_blocks/{location}/{uuid}/{cookie}",
+                         status)
+        t.check_rejected(f"/erase_block/{location}/{uuid}/{cookie}/0", status)
         t.check_rejected(f"/read_page/{location}/{uuid}/{cookie}/0", status)
         t.check_rejected(f"/write_page/{location}/{uuid}/{cookie}/0", status,
                          bytes(PAGE_SIZE))
@@ -219,7 +220,7 @@ def test_wrong_parameters(t):
     pages = BLOCKS * PAGES_PER_BLOCK
 
     t.check_rejected(f"/read_page/{LOCATION}/{wrong}/{cookie}/0", 410)
-    t.check_rejected(f"/erase_all_blocks/{LOCATION}/{wrong}", 410)
+    t.check_rejected(f"/erase_all_blocks/{LOCATION}/{wrong}/{cookie}", 410)
     t.check_rejected(f"/unload_mtd/{LOCATION}/{wrong}", 410)
     for name, size, count in (("page", PAGE_SIZE, pages),
                               ("block", BLOCK_SIZE, BLOCKS)):
@@ -232,7 +233,45 @@ def test_wrong_parameters(t):
         t.check_rejected(f"{write}/{cookie}/0", 500, bytes(size - 1))
         t.check_rejected(f"{write}/{cookie}/0", 500)
         t.check_rejected(f"{write}/{cookie}/0", 413, bytes(2 * 1024 * 1024))
-    t.check_rejected(f"/erase_block/{LOCATION}/{uuid}/{BLOCKS}", 500)
+    device = f"{LOCATION}/{uuid}"
+    t.check_rejected(f"/erase_block/{device}/{cookie}/{BLOCKS}", 500)
+    for path in (f"/erase_block/{device}/0", f"/erase_block/{device}/{cookie}",
+                 f"/erase_block/{device}/{cookie}/x",
+                 f"/erase_block/{device}/{cookie}/0/0",
+                 f"/erase_all_blocks/{device}",
+                 f"/erase_all_blocks/{device}/0",
+                 f"/erase_all_blocks/{device}/{cookie}/0"):
+        t.check_rejected(path, 400)
+
+
+def test_erase_authority(t):
+    uuid, old_cookie = t.load()
+    cookie = t.client.post(f"/reload_mtd/{LOCATION}/{uuid}",
+                           t.config.read_bytes())["cookie"]
+    wrong = "11111111-1111-4111-8111-111111111111"
+    page = f"{LOCATION}/{uuid}/{cookie}/1"
+
+    def paths(cookie):
+        return (f"/erase_block/{LOCATION}/{uuid}/{cookie}/0",
+                f"/erase_all_blocks/{LOCATION}/{uuid}/{cookie}")
+
+    for allowed in paths(cookie):
+        data = random.randbytes(PAGE_SIZE)
+        t.client.post(f"/write_page/{page}", data)
+        for path in (*paths(wrong), *paths(old_cookie)):
+            t.check_rejected(path, 500)
+        check(t.client.post(f"/read_page/{page}") == data,
+              "a rejected request erased the page")
+        t.client.post(allowed)
+        check(t.client.post(f"/read_page/{page}") == b"\xff" * PAGE_SIZE,
+              "the page wasn't erased")
+
+    # Nobody can erase a device without a configuration
+    t.client.post(f"/unload_mtd/{LOCATION}/{uuid}")
+    for path in paths(cookie):
+        t.check_rejected(path, 500)
+    t.shell("erase 0", fails=True)
+    t.shell("erase all", fails=True)
 
 
 def test_configurations(t):
@@ -277,7 +316,7 @@ def test_configurations(t):
 def test_ecc(t):
     uuid, cookie = t.load()
     data = random.randbytes(PAGE_SIZE)
-    t.client.post(f"/erase_block/{LOCATION}/{uuid}/0")
+    t.client.post(f"/erase_block/{LOCATION}/{uuid}/{cookie}/0")
     t.client.post(f"/write_page/{LOCATION}/{uuid}/{cookie}/1", data)
 
     read = f"/read_page/{LOCATION}/{uuid}/{cookie}/1"
@@ -350,7 +389,7 @@ def test_client_unix_socket(t):
 
 def test_page_scripts(t):
     image = t.random_file("image.bin", 100 * PAGE_SIZE)
-    t.run("erase_all_blocks.py", "-u", t.url)
+    t.run("erase_all_blocks.py", "-u", t.url, "-c", t.config)
     # The second round replaces the configuration
     for name in "first.bin", "second.bin":
         t.run("write-nand-from-file.py", "-u", t.url, "-c", t.config,
@@ -362,7 +401,7 @@ def test_page_scripts(t):
 
 def test_block_scripts(t):
     image = t.random_file("image.bin", 4 * BLOCK_SIZE)
-    t.run("erase_all_blocks.py", "-u", t.url)
+    t.run("erase_all_blocks.py", "-u", t.url, "-c", t.config)
     t.run("nand_write_blocks.py", "-u", t.url, "-c", t.config,
           "-i", image, "-s", BLOCK_SIZE, "-b", 5)
     t.run("nand_read_blocks.py", "-u", t.url, "--no-load",

@@ -337,12 +337,14 @@ class Shell(cmd.Cmd):
     def do_erase(self, line):
         """erase BLOCK [COUNT]
         erase all
-        Erase blocks, or the whole device."""
+        Erase blocks, or the whole device. This needs a configuration, but
+        erases in the same way with any of them."""
         args = self._args(line, 1, 2)
-        device = self._device()
+        device = self._loaded_device()
+        cookie = device["cookie"]
         if args == ["all"]:
             if self._confirm(f"This erases all of {self.location}."):
-                self.client.post(self._path("erase_all_blocks"))
+                self.client.post(self._path("erase_all_blocks", cookie))
                 print("All blocks were erased.")
             return
 
@@ -350,7 +352,7 @@ class Shell(cmd.Cmd):
         count = parse_number(args[1]) if len(args) > 1 else 1
         self._check_range("block", start, count, device["eraseblocks_count"])
         for block in range(start, start + count):
-            self.client.post(self._path("erase_block", block))
+            self.client.post(self._path("erase_block", cookie, block))
         print(f"Erased {count} block{'s' if count > 1 else ''}.")
 
     def do_dump(self, line):

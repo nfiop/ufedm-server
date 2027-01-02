@@ -75,10 +75,12 @@ enum imnand_protocol_cmd {
  * http2://server:port/unload_mtd/BUS_ID_LOCATOR/SLOT_ID/UUID
  * http2://server:port/reload_mtd/BUS_ID_LOCATOR/SLOT_ID/UUID
  *
- * http2://server:port/erase_all_blocks/BUS_ID_LOCATOR/SLOT_ID/UUID
- * http2://server:port/erase_block/BUS_ID_LOCATOR/UUID/SLOT_ID/BLOCK_ID
- * http2://server:port/write_page/BUS_ID_LOCATOR/SLOT_ID/UUID/PAGE_ID
- * http2://server:port/read_page/BUS_ID_LOCATOR/SLOT_ID/UUID/PAGE_ID
+ * http2://server:port/erase_all_blocks/BUS_ID_LOCATOR/SLOT_ID/UUID/COOKIE
+ * http2://server:port/erase_block/BUS_ID_LOCATOR/SLOT_ID/UUID/COOKIE/BLOCK_ID
+ * http2://server:port/write_page/BUS_ID_LOCATOR/SLOT_ID/UUID/COOKIE/PAGE_ID
+ * http2://server:port/read_page/BUS_ID_LOCATOR/SLOT_ID/UUID/COOKIE/PAGE_ID
+ * http2://server:port/write_block/BUS_ID_LOCATOR/SLOT_ID/UUID/COOKIE/BLOCK_ID
+ * http2://server:port/read_block/BUS_ID_LOCATOR/SLOT_ID/UUID/COOKIE/BLOCK_ID
  *
  * A BUS_ID_LOCATOR is actually splitted to 2 parameters in the URL -
  * the bus type and bus number.
@@ -88,6 +90,13 @@ enum imnand_protocol_cmd {
  * A UUID helps ensure that we address the correct device - in case of
  * device swapping (hot-swap/hotplug scenario), we must warn the user
  * and reject consecutive requests to avoid possible data corruption.
+ *
+ * A COOKIE is what load_mtd and reload_mtd return. All of the I/O commands need
+ * it, so a configuration must be loaded first.
+ *
+ * For the erase commands, it only ensures that the client has the authority to
+ * erase the device, because of the loading of a configuration. The
+ * configuration doesn't change the semantics of erasing at all.
  *
  * Important note - all numerical parameters are parsed in decimal notation
  * only.
