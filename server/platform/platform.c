@@ -583,10 +583,9 @@ static void encode_adapters_map_locked(
 	QCBOREncode_OpenMap(ctx);
 	QCBOREncode_OpenArrayInMapSZ(ctx, "adapters");
 
-	for (size_t i = 0; i < hashmap_count(bus_adapters); i++) {
-		hashmap_scan((struct hashmap *)bus_adapters,
-		    scan_adapters_map_entries, ctx);
-	}
+	/* This visits all adapters */
+	hashmap_scan((struct hashmap *)bus_adapters, scan_adapters_map_entries,
+	    ctx);
 
 	QCBOREncode_CloseArray(ctx);
 	QCBOREncode_CloseMap(ctx);
