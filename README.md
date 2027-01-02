@@ -117,6 +117,23 @@ The initial design does not include an authentication mechanism.
 
 Do not expose an unauthenticated connector directly to the public Internet. Remote deployments should use appropriate network isolation, firewall rules, and transport encryption.
 
+## **Command line client**
+
+`tests/ufedm-client.py` is a small interactive client, useful for testing. It needs Python 3 with `pycurl` and `cbor2`.
+
+```
+$ ./tests/ufedm-client.py
+ufedm 0/0/0> load libs/ufedmd/configs/linux-ecc-hamming-nand.json
+ufedm 0/0/0> read block dump.bin 0 16
+ufedm 0/0/0> help
+```
+
+Use `-u` for another server, for example `-u unix:/tmp/ufedm-server.sock`, and `-e` to run commands without the prompt:
+
+```
+./tests/ufedm-client.py -e "load config.json" -e "erase 0 16" -e "write block dump.bin"
+```
+
 ## **Development Status**
 
 The OS Connector is part of the broader ImNAND project and is under active development.
