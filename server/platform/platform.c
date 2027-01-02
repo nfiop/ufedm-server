@@ -47,6 +47,17 @@ static uint64_t nand_bus_hash(const void *item, uint64_t seed0, uint64_t seed1)
 	    &val->unique_id, sizeof(val->unique_id), seed0, seed1);
 }
 
+static void destroy_nand_device_object(struct nand_device *dev)
+{
+	dev->destroy_priv(dev->priv);
+	free(dev->priv);
+	free(dev->chip_name);
+	free(dev->vendor_name);
+	dev->bus_slot = NULL;
+	dev->proxy_state = NULL;
+	free(dev);
+}
+
 static void destroy_nand_device(struct nand_device *dev)
 {
 	ASSERT_RWLOCK_IS_NOT_ACQUIRED_EXCLUSIVELY(&dev->bus_slot->device_lock);
@@ -57,13 +68,7 @@ static void destroy_nand_device(struct nand_device *dev)
 	 * The private data contains the actual proxy state too, so it
 	 * should be gone in that call.
 	 */
-	dev->destroy_priv(dev->priv);
-	free(dev->priv);
-	free(dev->chip_name);
-	free(dev->vendor_name);
-	dev->bus_slot = NULL;
-	dev->proxy_state = NULL;
-	free(dev);
+	destroy_nand_device_object(dev);
 }
 
 /* slot->device_lock should be locked */
@@ -522,12 +527,12 @@ errno_t platform_nand_bus_attach_device(struct platform *platform,
 
 	rc = find_bus_and_attach_device_to_slot(
 	    platform, locator, slot_id, new_dev);
-	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_device);
+	CHECK_RC_NON_NEGATIVE_OR_THROW_ERRNO(rc, destroy_device_unattached);
 
 	return 0;
 
-destroy_device:
-	destroy_nand_device(new_dev);
+destroy_device_unattached:
+	destroy_nand_device_object(new_dev);
 l_exit:
 	return rc;
 }
