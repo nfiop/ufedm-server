@@ -225,6 +225,7 @@ static int __thread_priv_create(void **privp, void *udata)
 	_ret = initialize_nand_pipeline_scheme(
 	    &priv->scheme, &priv->device->mtd_info, &device->conf.scheme);
 	if (UFEDMD_RC_CHECK_FAILURE(_ret)) {
+		free(priv);
 		ret = -EINVAL;
 		goto exit;
 	}
